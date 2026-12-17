@@ -1,0 +1,52 @@
+---
+# Imperative job "create-gpu-machineset" on Google Cloud spokes
+# (overrides/values-gpu-machineset-create-GCP.yaml).
+#
+# The framework's own job, rhvp.cluster_utils.create_machineset, writes AWS
+# MachineSets only, so Google Cloud spokes use this playbook instead. It does the
+# same thing: copy the first worker MachineSet in openshift-machine-api and apply
+# a GPU version of it with one g2-standard-8 machine (one NVIDIA L4 GPU), tainted
+# nvidia.com/gpu=true:NoSchedule and labeled node-role.kubernetes.io/nvidia-gpu.
+# The imperative CronJob runs it every 10 minutes inside a clone of this repo;
+# applying an unchanged MachineSet changes nothing.
+#
+# Google Cloud bills the machine by the hour while it runs. The project needs
+# NVIDIA L4 quota (NVIDIA_L4_GPUS) in the cluster's region, and the copied
+# MachineSet's zone must offer g2 machines (for example us-central1-a, -b, -c).
+- name: Add one NVIDIA L4 GPU worker on a Google Cloud spoke
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/gcp-gpu-machineset.yaml
+  tasks:
+    - name: Read the cluster's Infrastructure
+      kubernetes.core.k8s_info:
+        api_version: config.openshift.io/v1
+        kind: Infrastructure
+        name: cluster
+      register: rhvp_infra
+
+    - name: Stop here unless this is a Google Cloud cluster
+      ansible.builtin.meta: end_play
+      when: (rhvp_infra.resources[0].status.platformStatus.type | default('')) != 'GCP'
+
+    - name: List the worker MachineSets
+      kubernetes.core.k8s_info:
+        api_version: machine.openshift.io/v1beta1
+        kind: MachineSet
+        namespace: openshift-machine-api
+      register: rhvp_machinesets
+
+    - name: Pick the first MachineSet that is not a GPU one
+      ansible.builtin.set_fact:
+        rhvp_source_machineset: >-
+          {{ rhvp_machinesets.resources
+             | rejectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
+             | first }}
+        rhvp_infrastructure_name: "{{ rhvp_infra.resources[0].status.infrastructureName }}"
+
+    - name: Apply the GPU MachineSet
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', 'gcp-gpu-machineset.yaml.j2') | from_yaml }}"

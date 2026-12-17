@@ -1,0 +1,9 @@
+---
+# Settings of ansible/create-gpu-machineset-gcp.yaml (also read by its offline test).
+gpu_machineset_suffix: nvidia-gpu
+gpu_machine_type: g2-standard-8
+gpu_replicas: 1
+# g2 machines need a balanced or SSD boot disk (not pd-standard).
+gpu_disk_type: pd-ssd
+# The server image and the model cache live on the node; at least this many GB.
+gpu_disk_size_gb: 128

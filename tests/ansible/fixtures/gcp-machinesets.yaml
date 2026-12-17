@@ -1,0 +1,76 @@
+# Worker MachineSets as an OpenShift IPI cluster on Google Cloud lists them (shape from
+# the OpenShift docs' GCP MachineSet sample; names and IDs invented). The second entry is
+# a GPU MachineSet this pattern made on an earlier run, which must not be copied.
+resources:
+  - apiVersion: machine.openshift.io/v1beta1
+    kind: MachineSet
+    metadata:
+      name: mcgv-x7k2p-worker-a
+      namespace: openshift-machine-api
+      uid: 11111111-2222-3333-4444-555555555555
+      resourceVersion: "12345"
+      creationTimestamp: "2026-12-17T10:00:00Z"
+      labels:
+        machine.openshift.io/cluster-api-cluster: mcgv-x7k2p
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          machine.openshift.io/cluster-api-cluster: mcgv-x7k2p
+          machine.openshift.io/cluster-api-machineset: mcgv-x7k2p-worker-a
+      template:
+        metadata:
+          labels:
+            machine.openshift.io/cluster-api-cluster: mcgv-x7k2p
+            machine.openshift.io/cluster-api-machine-role: worker
+            machine.openshift.io/cluster-api-machine-type: worker
+            machine.openshift.io/cluster-api-machineset: mcgv-x7k2p-worker-a
+        spec:
+          metadata: {}
+          providerSpec:
+            value:
+              apiVersion: machine.openshift.io/v1beta1
+              kind: GCPMachineProviderSpec
+              canIPForward: false
+              credentialsSecret:
+                name: gcp-cloud-credentials
+              deletionProtection: false
+              disks:
+                - autoDelete: true
+                  boot: true
+                  image: projects/rhcos-cloud/global/images/rhcos-9-6-example-x86-64
+                  labels: null
+                  sizeGb: 120
+                  type: pd-standard
+              machineType: n2-standard-4
+              metadata:
+                creationTimestamp: null
+              networkInterfaces:
+                - network: mcgv-x7k2p-network
+                  subnetwork: mcgv-x7k2p-worker-subnet
+              projectID: example-project
+              region: us-central1
+              serviceAccounts:
+                - email: mcgv-x7k2p-w@example-project.iam.gserviceaccount.com
+                  scopes:
+                    - https://www.googleapis.com/auth/cloud-platform
+              tags:
+                - mcgv-x7k2p-worker
+              userDataSecret:
+                name: worker-user-data
+              zone: us-central1-a
+    status:
+      replicas: 1
+  - apiVersion: machine.openshift.io/v1beta1
+    kind: MachineSet
+    metadata:
+      name: mcgv-x7k2p-nvidia-gpu-us-central1-a
+      namespace: openshift-machine-api
+    spec:
+      replicas: 1
+      template:
+        spec:
+          providerSpec:
+            value:
+              machineType: g2-standard-8
+              zone: us-central1-a

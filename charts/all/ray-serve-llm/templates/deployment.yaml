@@ -1,0 +1,213 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ray-serve-llm
+  labels:
+    {{- include "ray-serve-llm.labels" . | nindent 4 }}
+  {{- if include "ray-serve-llm.inClusterBuild" . }}
+  annotations:
+    # Rolls the Deployment to each image a finished build pushes to the ImageStream.
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"ray-serve-llm:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"server\")].image"}]'
+  {{- end }}
+spec:
+  # The image comparison's runner scales this to 0 for a run and back to 1 when it
+  # ends; Argo CD ignores replicas (variants/prod/values-prod.yaml).
+  replicas: 1
+  # One GPU and a ReadWriteOnce volume: a rolling update would need a second GPU and
+  # the same volume at once, and would never finish.
+  strategy:
+    type: Recreate
+  # A first start may wait for the GPU node, the in-cluster build, the image pull
+  # and the model download.
+  progressDeadlineSeconds: 7200
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ray-serve-llm
+  template:
+    metadata:
+      labels:
+        {{- include "ray-serve-llm.labels" . | nindent 8 }}
+      annotations:
+        # Restarts the pod when llm.yaml changes; the server reads it only at start.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      # Lets the pause container reap Ray's orphaned child processes.
+      shareProcessNamespace: true
+      terminationGracePeriodSeconds: {{ .Values.server.terminationGracePeriodSeconds | int }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        {{- if include "ray-serve-llm.compileCacheKept" . }}
+        # The kept cache holds many small files: change their group only when the volume's
+        # top folder does not already have the pod's fsGroup, not on every start.
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
+      nodeSelector:
+        kubernetes.io/arch: {{ .Values.arch | quote }}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.present
+                    operator: In
+                    values:
+                      - "true"
+      tolerations:
+        - key: {{ .Values.gpu.taintKey | quote }}
+          operator: Exists
+      containers:
+        - name: server
+          image: {{ include "ray-serve-llm.image" . | quote }}
+          # Set here so the image's default CMD is never used: OpenShift's builder can record one the server
+          # rejects (see inference-server/Containerfile).
+          command: ["/opt/app-root/src/entrypoint.sh"]
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.server.httpPort | int }}
+              protocol: TCP
+            {{- if eq (toString (.Values.global.scaleOut | default dict).mode) "keda" }}
+            # Ray's Prometheus metrics (ray.init _metrics_export_port); the autoscaler reads
+            # vLLM's waiting-request gauge from here (servicemonitor.yaml).
+            - name: metrics
+              containerPort: {{ .Values.server.metricsPort | int }}
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: RHVP_CONFIG
+              value: /config/llm.yaml
+            - name: HF_HOME
+              value: /models/hf
+            - name: TRITON_CACHE_DIR
+              value: /cache/triton
+            - name: VLLM_CACHE_ROOT
+              value: /cache/vllm
+            - name: FLASHINFER_WORKSPACE_BASE
+              value: /cache/flashinfer
+            - name: XDG_CACHE_HOME
+              value: /cache/xdg
+            {{- if include "ray-serve-llm.compileCacheKept" . }}
+            # The CUDA driver's own cache of kernels it compiled from PTX; with /cache on a
+            # volume that outlives the pod (compileCache.mode), a later pod finds them.
+            - name: CUDA_CACHE_PATH
+              value: /cache/cuda
+            # 4 GiB, the driver's largest cache size.
+            - name: CUDA_CACHE_MAXSIZE
+              value: "4294967296"
+            {{- end }}
+            - name: RAY_TMPDIR
+              value: /tmp/r
+            {{- if eq (toString (.Values.global.scaleOut | default dict).mode) "keda" }}
+            # Ray's cluster token, the one the ServiceMonitor scrapes the metrics port with
+            # (metrics-token.yaml). Every Ray process reads the file when that process
+            # starts: the head, each worker added later, and a process that attaches
+            # (rhvp_status.py). The subPath mount below keeps it fixed for the container.
+            - name: RAY_AUTH_TOKEN_PATH
+              value: /etc/ray-auth/token
+            {{- end }}
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: huggingface-secret
+                  key: hftoken
+                  optional: true
+          resources:
+            requests:
+              {{- toYaml .Values.server.resources.requests | nindent 14 }}
+              {{ .Values.gpu.resourceName }}: {{ .Values.server.gpuCount | int }}
+            limits:
+              {{- toYaml .Values.server.resources.limits | nindent 14 }}
+              {{ .Values.gpu.resourceName }}: {{ .Values.server.gpuCount | int }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          startupProbe:
+            exec:
+              command:
+                - test
+                - -f
+                - /tmp/r/rhvp-ready
+            periodSeconds: {{ .Values.server.probes.startup.periodSeconds | int }}
+            failureThreshold: {{ .Values.server.probes.startup.failureThreshold | int }}
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command:
+                - test
+                - -f
+                - /tmp/r/rhvp-ready
+            periodSeconds: {{ .Values.server.probes.readiness.periodSeconds | int }}
+            failureThreshold: {{ .Values.server.probes.readiness.failureThreshold | int }}
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /-/healthz
+              port: http
+            initialDelaySeconds: {{ .Values.server.probes.liveness.initialDelaySeconds | int }}
+            periodSeconds: {{ .Values.server.probes.liveness.periodSeconds | int }}
+            timeoutSeconds: {{ .Values.server.probes.liveness.timeoutSeconds | int }}
+            failureThreshold: {{ .Values.server.probes.liveness.failureThreshold | int }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: models
+              mountPath: /models
+            - name: cache
+              mountPath: /cache
+            - name: ray-tmp
+              mountPath: /tmp/r
+            - name: dshm
+              mountPath: /dev/shm
+            {{- if eq (toString (.Values.global.scaleOut | default dict).mode) "keda" }}
+            # subPath: Kubernetes does not update a subPath file in a running container,
+            # so a worker or an attaching process started after a change to the Secret
+            # still reads the token the head started with. A mount without it is
+            # rewritten in place, and the running Ray cluster then refuses each Ray
+            # process that starts with the new token, on Ray 2.60.0 too.
+            - name: ray-auth
+              mountPath: /etc/ray-auth/token
+              subPath: token
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: ray-serve-llm-config
+            items:
+              - key: llm.yaml
+                path: llm.yaml
+        - name: models
+          persistentVolumeClaim:
+            claimName: ray-serve-llm-models
+        - name: cache
+          {{- if include "ray-serve-llm.compileCacheKept" . }}
+          persistentVolumeClaim:
+            claimName: ray-serve-llm-compile-cache
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.server.cacheSizeLimit }}
+          {{- end }}
+        - name: ray-tmp
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.server.shmSizeLimit }}
+        {{- if eq (toString (.Values.global.scaleOut | default dict).mode) "keda" }}
+        # Not optional: with RAY_AUTH_TOKEN_PATH set and no file, Ray stops at start, and
+        # a server with another token would refuse the ServiceMonitor's scrape. The pod
+        # waits until the Secret exists.
+        - name: ray-auth
+          secret:
+            secretName: ray-serve-llm-metrics-token
+            items:
+              - key: token
+                path: token
+        {{- end }}

@@ -1,0 +1,42 @@
+# Included through clusterGroup.sharedValueFiles in variants/hub/values-group-one.yaml
+# only on a group-one spoke that runs on Google Cloud, with global.gpuMachineSet: create.
+#
+# What it does: an imperative job runs ansible/create-gpu-machineset-gcp.yaml, which
+# applies one MachineSet with one g2-standard-8 worker (one NVIDIA L4 GPU), tainted
+# nvidia.com/gpu=true:NoSchedule and labeled node-role.kubernetes.io/nvidia-gpu.
+# Google Cloud bills that machine by the hour while it runs. The playbook says what the
+# project needs (L4 quota, a zone with g2 machines).
+#
+# To remove the GPU machine: set global.gpuMachineSet: none, push, wait for the sync,
+# then delete the MachineSet named <infrastructure-name>-nvidia-gpu-<zone> in
+# openshift-machine-api.
+#
+# clusterGroup.imperative.jobs is a list, and a list in a later values file replaces
+# the earlier one, so this file restates group-one's hello-world job. Keep it in step
+# with variants/hub/values-group-one.yaml.
+clusterGroup:
+  imperative:
+    jobs:
+      - name: hello-world
+        playbook: rhvp.cluster_utils.hello_world
+        timeout: 234
+      - name: create-gpu-machineset
+        playbook: ansible/create-gpu-machineset-gcp.yaml
+        timeout: 300
+    # Replaces the imperative ServiceAccount's default read-only ClusterRole: write
+    # access to MachineSets, read access to everything.
+    clusterRoleYaml:
+      - apiGroups:
+          - "*"
+        resources:
+          - machinesets
+        verbs:
+          - "*"
+      - apiGroups:
+          - "*"
+        resources:
+          - "*"
+        verbs:
+          - get
+          - list
+          - watch

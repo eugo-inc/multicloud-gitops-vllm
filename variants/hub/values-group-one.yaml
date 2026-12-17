@@ -8,6 +8,9 @@ clusterGroup:
       operatorGroup: true
       targetNamespaces: []
     external-secrets:
+    vllm-inference:
+  # Node Feature Discovery and the NVIDIA GPU Operator (namespaces,
+  # subscriptions and apps) come from overrides/values-gpu-operators-install.yaml.
   # The gitops subscription on spokes gets managed by ACM
   subscriptions:
     eso:
@@ -18,6 +21,7 @@ clusterGroup:
     - eso
     - config-demo
     - hello-world
+    - vllm-inference
   applications:
     openshift-external-secrets:
       name: openshift-external-secrets
@@ -35,6 +39,42 @@ clusterGroup:
       namespace: hello-world
       argoProject: hello-world
       path: charts/all/hello-world
+    # Eugo's inference server: an OpenAI-compatible API (Ray Serve LLM with
+    # vLLM) on one NVIDIA GPU. The spoke builds the server image itself from
+    # inference-server/ in this repo.
+    ray-serve-llm:
+      name: ray-serve-llm
+      namespace: vllm-inference
+      argoProject: vllm-inference
+      path: charts/all/ray-serve-llm
+      overrides:
+        # The token lives under the global prefix, which every cluster can read.
+        - name: hfmodel.key
+          value: secret/data/global/hfmodel
+        # No rebuild job on the spokes; a new commit takes effect on the next
+        # BuildConfig run (oc start-build ray-serve-llm -n vllm-inference).
+        - name: rebuildOnCommit.enabled
+          value: "false"
+      # The image trigger rewrites the server container's image to the digest
+      # of each finished build, so Argo CD must not compare or reset it.
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          name: ray-serve-llm
+          jqPathExpressions:
+            - '.spec.template.spec.containers[] | select(.name == "server") | .image'
+        - group: build.openshift.io
+          kind: BuildConfig
+          jqPathExpressions:
+            - '.spec.paused'
+      # A per-application syncPolicy replaces the chart default entirely, so
+      # automated and retry are restated here.
+      syncPolicy:
+        automated: {}
+        retry:
+          limit: 20
+        syncOptions:
+          - RespectIgnoreDifferences=true
   imperative:
     # NOTE: We *must* use lists and not hashes. As hashes lose ordering once parsed by helm
     # The default schedule is every 10 minutes: imperative.schedule
@@ -53,6 +93,12 @@ clusterGroup:
   # We can use self-referential variables because the chart calls the tpl function with these variables defined
   sharedValueFiles:
     - '/overrides/values-{{ $.Values.global.clusterPlatform }}.yaml'
+    # The GPU machine job for this spoke's cloud (AWS or GCP), only with
+    # global.gpuMachineSet: create. A file that does not exist is skipped.
+    - '/overrides/values-gpu-machineset-{{ $.Values.global.gpuMachineSet }}-{{ $.Values.global.clusterPlatform }}.yaml'
+    # Node Feature Discovery and the NVIDIA GPU Operator, only with
+    # global.gpuOperators: install.
+    - '/overrides/values-gpu-operators-{{ $.Values.global.gpuOperators }}.yaml'
     # To mirror the "Classic" magic include structure, the clusterGroup would need all of these:
     # sharedValueFiles:
     #   - '/overrides/values-{{ $.Values.global.clusterPlatform }}.yaml'

@@ -1,11 +1,44 @@
 ---
 global:
-  pattern: multicloud-gitops
+  pattern: multicloud-gitops-vllm
   singleArgoCD: true
   options:
     useCSV: false
     syncPolicy: Automatic
     installPlanApproval: Automatic
+
+  # The settings below are read on the spoke clusters of group-one, where the
+  # inference server runs (variants/hub/values-group-one.yaml). The hub runs
+  # no GPU and no inference server.
+
+  # GPU machine on each spoke. One of:
+  #   create - the spoke gets one GPU worker with one NVIDIA L4 GPU:
+  #            AWS g6.2xlarge (overrides/values-gpu-machineset-create-AWS.yaml),
+  #            Google Cloud g2-standard-8 (overrides/values-gpu-machineset-create-GCP.yaml).
+  #            The cloud bills that machine by the hour while it runs.
+  #   none   - no machine is added; bring your own GPU worker node.
+  # On other platforms no machine is added, whatever this says.
+  gpuMachineSet: create
+
+  # Node Feature Discovery and the NVIDIA GPU Operator on each spoke. One of:
+  #   install - the spoke gets both operators (overrides/values-gpu-operators-install.yaml).
+  #   reuse   - the spoke already runs both; nothing is installed or changed.
+  gpuOperators: install
+
+  # The model the server loads from Hugging Face.
+  model:
+    # Name clients put in the "model" field of OpenAI-style requests.
+    id: qwen2.5-0.5b-instruct
+    # Hugging Face repository the weights are downloaded from.
+    source: Qwen/Qwen2.5-0.5B-Instruct
+    # Hugging Face commit of that repository; empty means its newest commit.
+    revision: 7ae557604adf67be50417f59c2c2f167def9a775
+
+  # One server pod per spoke. (The server chart also supports "keda", which
+  # this pattern does not install.)
+  scaleOut:
+    mode: none
+
 main:
   variant: hub
   multiSourceConfig:

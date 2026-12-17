@@ -1,19 +1,17 @@
 # This goal of this metadata is mainly used as a source of truth for
 # documentation and qe
 metadata_version: "1.0"
-name: multicloud-gitops
-description: A multi-cloud pattern which uses GitOps, Hashicorp Vault and ACM to manage applications and secrets across clusters
+name: multicloud-gitops-vllm
+description: Multicloud GitOps with Eugo's LLM inference server (Ray Serve LLM with vLLM) on every GPU spoke cluster, on AWS and Google Cloud
 pattern_version: "1.0"
-display_name: Multicloud Gitops
-repo_url: https://github.com/validatedpatterns/multicloud-gitops
+display_name: Multicloud GitOps with vLLM inference
+repo_url: https://github.com/eugo-inc/multicloud-gitops-vllm
 docs_repo_url: https://github.com/validatedpatterns/docs
-issues_url: https://github.com/validatedpatterns/multicloud-gitops/issues
-docs_url: https://validatedpatterns.io/patterns/multicloud-gitops/
-ci_url: https://validatedpatterns.io/ci/?pattern=mcgitops
-logo: https://validatedpatterns.io/images/logos/multicloud-gitops.png
+issues_url: https://github.com/eugo-inc/multicloud-gitops-vllm/issues
+docs_url: https://github.com/eugo-inc/multicloud-gitops-vllm#readme
 # can be sandbox, tested or maintained
-tier: maintained
-owners: mbaldessari, darkdoc
+tier: sandbox
+owners: BwL1289
 requirements:
   hub: # Main cluster
     compute:
@@ -38,6 +36,8 @@ requirements:
         aws:
           replicas: 3
           type: m5.xlarge
+  # Each spoke also gets one GPU worker from the pattern's imperative job: AWS g6.2xlarge
+  # or Google Cloud g2-standard-8, each with one NVIDIA L4 (global.gpuMachineSet).
   spoke: # optional - represents the clusters imported into ACM
     compute:
       platform:
@@ -65,7 +65,7 @@ requirements:
 # Loosely defined extra features like hypershift support, non-openshift
 # kubernetes support, spoke support
 extra_features:
-  hypershift_support: true
+  hypershift_support: false
   spoke_support: true
 
 external_requirements:
@@ -73,6 +73,4 @@ external_requirements:
 variants:
   - name: hub
     default: true
-    description: Default multicluster hub/spoke Multicloud Gitops variant
-  - name: standalone
-    description: Single cluster Multicloud Gitops (no ACM) variant
+    description: Hub with ACM and Vault; the inference server runs on the group-one spokes
