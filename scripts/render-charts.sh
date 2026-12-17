@@ -11,7 +11,7 @@
 #                                     hub          the hub, on AWS
 #                                     spoke-aws    a group-one spoke on AWS
 #                                     spoke-gcp    a group-one spoke on Google Cloud
-#                                     spoke-azure  a group-one spoke on Azure (no GPU machine job)
+#                                     spoke-azure  a group-one spoke on Azure
 #                                     spoke-none   a spoke on AWS with global.gpuMachineSet=none
 #                                     spoke-reuse  a spoke on AWS with global.gpuOperators=reuse
 #   clustergroup/<case>.valuefiles  the values files used for that case
@@ -149,7 +149,7 @@ echo "rendered acm/hub.yaml"
 # variants/hub/, where the hub's acm chart reads it), the sharedValueFiles that exist, and
 # the app's overrides from variants/hub/values-group-one.yaml as parameters, which Argo CD
 # passes with --set (typed, so "false" is a boolean) unless forceString is set.
-for platform in AWS GCP; do
+for platform in AWS GCP Azure; do
   value_files group-one "${platform}" spoke.example.com
   operator_sets "${platform}" spoke.example.com
   FARGS=()

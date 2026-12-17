@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Every offline check, with no cluster: render the hub and the spokes, check the renders,
-# syntax-check the Google Cloud GPU playbook and test its MachineSet template.
+# syntax-check the GPU playbook and test its Google Cloud and Azure MachineSet templates.
 # Needs docker or podman, and network access to charts.validatedpatterns.io.
 set -euo pipefail
 
@@ -17,8 +17,8 @@ fi
 "${ENGINE[@]}" -e HOME=/tmp -e ANSIBLE_LOCAL_TEMP=/tmp/ansible -v "${REPO_ROOT}:${REPO_ROOT}" \
   -w "${REPO_ROOT}" --entrypoint bash "${UTILITY_IMAGE}" -c '
     set -euo pipefail
-    ansible-playbook --syntax-check ansible/create-gpu-machineset-gcp.yaml
-    (cd tests/ansible && ansible-playbook test-gcp-machineset.yaml)
+    ansible-playbook --syntax-check ansible/create-gpu-machineset.yaml
+    (cd tests/ansible && ansible-playbook test-gpu-machineset.yaml)
     python3 -m pytest -q -p no:cacheprovider tests/test_spoke.py
   '
 echo "run-offline.sh: OK"

@@ -1,11 +1,11 @@
 {#- A GPU MachineSet built from the cluster's first worker MachineSet on Google Cloud.
     Inputs: rhvp_source_machineset (a MachineSet as the API returns it),
-    rhvp_infrastructure_name, gpu_machineset_suffix, gpu_machine_type, gpu_replicas,
-    gpu_disk_type, gpu_disk_size_gb.
+    rhvp_infrastructure_name, rhvp_gpu (gpu_platforms.GCP in ansible/vars/gpu-machineset.yaml),
+    gpu_machineset_suffix, gpu_replicas, gpu_disk_size_gb.
     Kept from the source: region, zone, project, network, subnetwork, image, service
     accounts, tags, user data and credentials secrets. Changed: name, replicas, machine
     type, maintenance policy (GPU machines cannot live-migrate), boot disk, node taint
-    and label. Tested by tests/ansible/test-gcp-machineset.yaml. -#}
+    and label. Tested by tests/ansible/test-gpu-machineset.yaml. -#}
 {%- set src = rhvp_source_machineset -%}
 {%- set provider = src.spec.template.spec.providerSpec.value -%}
 {%- set zone = provider.zone -%}
@@ -13,13 +13,13 @@
 {%- set disks = [] -%}
 {%- for d in provider.disks | default([]) -%}
 {%-   if loop.first -%}
-{%-     set _ = disks.append(d | combine({'type': gpu_disk_type, 'sizeGb': [d.sizeGb | default(0) | int, gpu_disk_size_gb | int] | max})) -%}
+{%-     set _ = disks.append(d | combine({'type': rhvp_gpu.disk_type, 'sizeGb': [d.sizeGb | default(0) | int, gpu_disk_size_gb | int] | max})) -%}
 {%-   else -%}
 {%-     set _ = disks.append(d) -%}
 {%-   endif -%}
 {%- endfor -%}
 {%- set new_provider = provider | combine({
-      'machineType': gpu_machine_type,
+      'machineType': rhvp_gpu.machine_type,
       'onHostMaintenance': 'Terminate',
       'restartPolicy': 'Always',
       'disks': disks,

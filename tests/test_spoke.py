@@ -106,7 +106,8 @@ def test_spoke_reuse_installs_no_gpu_operator():
     "case, playbook",
     [
         ("spoke-aws", "rhvp.cluster_utils.create_machineset"),
-        ("spoke-gcp", "ansible/create-gpu-machineset-gcp.yaml"),
+        ("spoke-gcp", "ansible/create-gpu-machineset.yaml"),
+        ("spoke-azure", "ansible/create-gpu-machineset.yaml"),
         ("spoke-reuse", "rhvp.cluster_utils.create_machineset"),
     ],
 )
@@ -116,12 +117,12 @@ def test_gpu_machine_job_per_cloud(case, playbook):
     assert playbook in jobs["create-gpu-machineset"]["command"]
 
 
-@pytest.mark.parametrize("case", ["spoke-azure", "spoke-none"])
+@pytest.mark.parametrize("case", ["spoke-none"])
 def test_no_gpu_machine_job(case):
     assert list(imperative_jobs(docs(f"clustergroup/{case}.yaml"))) == ["hello-world"]
 
 
-@pytest.mark.parametrize("case", ["spoke-aws", "spoke-gcp"])
+@pytest.mark.parametrize("case", ["spoke-aws", "spoke-gcp", "spoke-azure"])
 def test_imperative_role_can_write_machinesets(case):
     role = by_kind(docs(f"clustergroup/{case}.yaml"), "ClusterRole")["imperative-cluster-role"]
     assert any("machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"])
@@ -143,7 +144,7 @@ def test_server_app_overrides(case):
 # ---- the server chart on a spoke ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("platform", ["AWS", "GCP"])
+@pytest.mark.parametrize("platform", ["AWS", "GCP", "Azure"])
 def test_server_chart_on_spoke(platform):
     ds = docs(f"charts/ray-serve-llm-{platform}.yaml")
     names = kinds_names(ds)
@@ -191,7 +192,7 @@ def test_secret_template_token_is_global():
 
 def test_gpu_overrides_restate_group_jobs():
     group_jobs = values("variants/hub/values-group-one.yaml")["clusterGroup"]["imperative"]["jobs"]
-    for cloud in ("AWS", "GCP"):
+    for cloud in ("AWS", "GCP", "Azure"):
         jobs = values(f"overrides/values-gpu-machineset-create-{cloud}.yaml")["clusterGroup"]["imperative"]["jobs"]
         assert jobs[: len(group_jobs)] == group_jobs, cloud
         assert jobs[-1]["name"] == "create-gpu-machineset"

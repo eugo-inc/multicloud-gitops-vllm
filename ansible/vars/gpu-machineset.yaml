@@ -1,0 +1,20 @@
+---
+# Settings of ansible/create-gpu-machineset.yaml (also read by its offline test).
+gpu_machineset_suffix: nvidia-gpu
+gpu_replicas: 1
+# The server image and the model cache live on the node: a boot disk of at least this many GB.
+gpu_disk_size_gb: 128
+
+# Per platform (the Infrastructure resource's status.platformStatus.type).
+gpu_platforms:
+  GCP:
+    # One NVIDIA L4 GPU, 8 vCPUs, 32 GB.
+    machine_type: g2-standard-8
+    # g2 machines need a balanced or SSD boot disk (not pd-standard).
+    disk_type: pd-ssd
+    template: gpu-machineset-gcp.yaml.j2
+  Azure:
+    # One NVIDIA T4 GPU, 8 vCPUs, 56 GB. Azure offers no L4.
+    machine_type: Standard_NC8as_T4_v3
+    disk_type: Premium_LRS
+    template: gpu-machineset-azure.yaml.j2

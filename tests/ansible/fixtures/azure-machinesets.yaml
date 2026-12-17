@@ -1,0 +1,78 @@
+# Worker MachineSets as an OpenShift IPI cluster on Azure lists them (shape from the
+# OpenShift docs' Azure MachineSet sample; names and IDs invented). The second entry is a
+# GPU MachineSet this pattern made on an earlier run, which must not be copied.
+resources:
+  - apiVersion: machine.openshift.io/v1beta1
+    kind: MachineSet
+    metadata:
+      name: mcgv-q4w9z-worker-eastus1
+      namespace: openshift-machine-api
+      uid: 66666666-7777-8888-9999-000000000000
+      resourceVersion: "54321"
+      labels:
+        machine.openshift.io/cluster-api-cluster: mcgv-q4w9z
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          machine.openshift.io/cluster-api-cluster: mcgv-q4w9z
+          machine.openshift.io/cluster-api-machineset: mcgv-q4w9z-worker-eastus1
+      template:
+        metadata:
+          labels:
+            machine.openshift.io/cluster-api-cluster: mcgv-q4w9z
+            machine.openshift.io/cluster-api-machine-role: worker
+            machine.openshift.io/cluster-api-machine-type: worker
+            machine.openshift.io/cluster-api-machineset: mcgv-q4w9z-worker-eastus1
+        spec:
+          metadata: {}
+          providerSpec:
+            value:
+              apiVersion: machine.openshift.io/v1beta1
+              kind: AzureMachineProviderSpec
+              acceleratedNetworking: true
+              credentialsSecret:
+                name: azure-cloud-credentials
+                namespace: openshift-machine-api
+              image:
+                offer: ""
+                publisher: ""
+                resourceID: /resourceGroups/mcgv-q4w9z-rg/providers/Microsoft.Compute/galleries/gallery_mcgv_q4w9z/images/mcgv-q4w9z-gen2/versions/latest
+                sku: ""
+                version: ""
+              location: eastus
+              managedIdentity: mcgv-q4w9z-identity
+              metadata:
+                creationTimestamp: null
+              networkResourceGroup: mcgv-q4w9z-rg
+              osDisk:
+                diskSettings: {}
+                diskSizeGB: 128
+                managedDisk:
+                  storageAccountType: Premium_LRS
+                osType: Linux
+              publicIP: false
+              publicLoadBalancer: mcgv-q4w9z
+              resourceGroup: mcgv-q4w9z-rg
+              subnet: mcgv-q4w9z-worker-subnet
+              userDataSecret:
+                name: worker-user-data
+              vmSize: Standard_D4s_v3
+              vnet: mcgv-q4w9z-vnet
+              zone: "1"
+    status:
+      replicas: 1
+  - apiVersion: machine.openshift.io/v1beta1
+    kind: MachineSet
+    metadata:
+      name: mcgv-q4w9z-nvidia-gpu-eastus1
+      namespace: openshift-machine-api
+    spec:
+      replicas: 1
+      template:
+        spec:
+          providerSpec:
+            value:
+              vmSize: Standard_NC8as_T4_v3
+              location: eastus
+              zone: "1"

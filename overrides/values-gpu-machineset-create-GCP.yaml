@@ -1,7 +1,7 @@
 # Included through clusterGroup.sharedValueFiles in variants/hub/values-group-one.yaml
 # only on a group-one spoke that runs on Google Cloud, with global.gpuMachineSet: create.
 #
-# What it does: an imperative job runs ansible/create-gpu-machineset-gcp.yaml, which
+# What it does: an imperative job runs ansible/create-gpu-machineset.yaml, which
 # applies one MachineSet with one g2-standard-8 worker (one NVIDIA L4 GPU), tainted
 # nvidia.com/gpu=true:NoSchedule and labeled node-role.kubernetes.io/nvidia-gpu.
 # Google Cloud bills that machine by the hour while it runs. The playbook says what the
@@ -21,7 +21,7 @@ clusterGroup:
         playbook: rhvp.cluster_utils.hello_world
         timeout: 234
       - name: create-gpu-machineset
-        playbook: ansible/create-gpu-machineset-gcp.yaml
+        playbook: ansible/create-gpu-machineset.yaml
         timeout: 300
     # Replaces the imperative ServiceAccount's default read-only ClusterRole: write
     # access to MachineSets, read access to everything.

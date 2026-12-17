@@ -1,0 +1,59 @@
+---
+# Imperative job "create-gpu-machineset" on Google Cloud and Azure spokes
+# (overrides/values-gpu-machineset-create-GCP.yaml and -Azure.yaml).
+#
+# The framework's own job, rhvp.cluster_utils.create_machineset, writes AWS
+# MachineSets only, so other clouds use this playbook instead. It does the same
+# thing: copy the cluster's first worker MachineSet and apply a GPU version of it
+# with one machine, tainted nvidia.com/gpu=true:NoSchedule and labeled
+# node-role.kubernetes.io/nvidia-gpu. The machine type per cloud is in
+# vars/gpu-machineset.yaml (Google Cloud g2-standard-8 with one NVIDIA L4, Azure
+# Standard_NC8as_T4_v3 with one NVIDIA T4). The imperative CronJob runs it every
+# 10 minutes inside a clone of this repo; applying an unchanged MachineSet
+# changes nothing. On any other platform it stops without a change.
+#
+# The cloud bills the machine by the hour while it runs. It needs GPU quota in
+# the cluster's region (Google Cloud NVIDIA_L4_GPUS; Azure "Standard NCASv3_T4
+# Family vCPUs"), and the copied MachineSet's zone must offer that machine type.
+- name: Add one GPU worker on a Google Cloud or Azure spoke
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/gpu-machineset.yaml
+  tasks:
+    - name: Read the cluster's Infrastructure
+      kubernetes.core.k8s_info:
+        api_version: config.openshift.io/v1
+        kind: Infrastructure
+        name: cluster
+      register: rhvp_infra
+
+    - name: Note the platform
+      ansible.builtin.set_fact:
+        rhvp_platform: "{{ rhvp_infra.resources[0].status.platformStatus.type | default('') }}"
+        rhvp_infrastructure_name: "{{ rhvp_infra.resources[0].status.infrastructureName }}"
+
+    - name: Stop here on a platform this playbook does not cover
+      ansible.builtin.meta: end_play
+      when: rhvp_platform not in gpu_platforms
+
+    - name: List the MachineSets
+      kubernetes.core.k8s_info:
+        api_version: machine.openshift.io/v1beta1
+        kind: MachineSet
+        namespace: openshift-machine-api
+      register: rhvp_machinesets
+
+    - name: Pick the first MachineSet that is not a GPU one
+      ansible.builtin.set_fact:
+        rhvp_source_machineset: >-
+          {{ rhvp_machinesets.resources
+             | rejectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
+             | first }}
+        rhvp_gpu: "{{ gpu_platforms[rhvp_platform] }}"
+
+    - name: Apply the GPU MachineSet
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', rhvp_gpu.template) | from_yaml }}"

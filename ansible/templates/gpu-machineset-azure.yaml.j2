@@ -1,0 +1,52 @@
+{#- A GPU MachineSet built from the cluster's first worker MachineSet on Azure.
+    Inputs: rhvp_source_machineset (a MachineSet as the API returns it),
+    rhvp_infrastructure_name, rhvp_gpu (gpu_platforms.Azure in ansible/vars/gpu-machineset.yaml),
+    gpu_machineset_suffix, gpu_replicas, gpu_disk_size_gb.
+    Kept from the source: location, zone, resource groups, virtual network, subnet,
+    image, managed identity, tags, user data and credentials secrets, and every other
+    provider field. Changed: name, replicas, VM size, OS disk (type and at least
+    gpu_disk_size_gb), node taint and label. Tested by tests/ansible/test-gpu-machineset.yaml. -#}
+{%- set src = rhvp_source_machineset -%}
+{%- set provider = src.spec.template.spec.providerSpec.value -%}
+{%- set zone = provider.zone | default('') | string -%}
+{%- set name = rhvp_infrastructure_name ~ '-' ~ gpu_machineset_suffix ~ '-' ~ provider.location ~ zone -%}
+{%- set os_disk = provider.osDisk | default({}) -%}
+{%- set managed = (os_disk.managedDisk | default({})) | combine({'storageAccountType': rhvp_gpu.disk_type}) -%}
+{%- set new_disk = os_disk | combine({
+      'diskSizeGB': [os_disk.diskSizeGB | default(0) | int, gpu_disk_size_gb | int] | max,
+      'managedDisk': managed,
+    }) -%}
+{%- set new_provider = provider | combine({
+      'vmSize': rhvp_gpu.machine_type,
+      'osDisk': new_disk,
+    }) -%}
+apiVersion: machine.openshift.io/v1beta1
+kind: MachineSet
+metadata:
+  name: {{ name }}
+  namespace: openshift-machine-api
+  labels:
+    machine.openshift.io/cluster-api-cluster: {{ rhvp_infrastructure_name }}
+spec:
+  replicas: {{ gpu_replicas | int }}
+  selector:
+    matchLabels:
+      machine.openshift.io/cluster-api-cluster: {{ rhvp_infrastructure_name }}
+      machine.openshift.io/cluster-api-machineset: {{ name }}
+  template:
+    metadata:
+      labels:
+        machine.openshift.io/cluster-api-cluster: {{ rhvp_infrastructure_name }}
+        machine.openshift.io/cluster-api-machine-role: worker
+        machine.openshift.io/cluster-api-machine-type: worker
+        machine.openshift.io/cluster-api-machineset: {{ name }}
+    spec:
+      metadata:
+        labels:
+          node-role.kubernetes.io/nvidia-gpu: ""
+      taints:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+      providerSpec:
+        value: {{ new_provider | to_json }}

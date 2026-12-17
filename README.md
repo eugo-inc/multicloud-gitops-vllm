@@ -3,8 +3,8 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
 This pattern is Red Hat's [Multicloud GitOps](https://validatedpatterns.io/patterns/multicloud-gitops/) pattern with
-one application added: an OpenAI-compatible LLM server that runs on every GPU cluster the hub manages, on AWS and on
-Google Cloud. You install the hub once. Every OpenShift cluster you then import into Red Hat Advanced Cluster
+one application added: an OpenAI-compatible LLM server that runs on every GPU cluster the hub manages, on Google
+Cloud, Azure and AWS. You install the hub once. Every OpenShift cluster you then import into Red Hat Advanced Cluster
 Management (ACM) with the label `clusterGroup=group-one` gets the NVIDIA GPU stack, one GPU worker, and the server,
 with no further steps.
 
@@ -19,8 +19,9 @@ wheels on NVIDIA's CUDA UBI 9 image. No Eugo package, image or registry is used.
 
 ## Read this first: each spoke costs money
 
-- With the default `global.gpuMachineSet: create`, **every spoke gets one billable GPU machine with one NVIDIA L4**:
-  a `g6.2xlarge` on AWS, a `g2-standard-8` on Google Cloud. The cloud bills it by the hour while it runs.
+- With the default `global.gpuMachineSet: create`, **every spoke gets one billable GPU machine**: a
+  `g2-standard-8` with one NVIDIA L4 on Google Cloud, a `Standard_NC8as_T4_v3` with one NVIDIA T4 on Azure (Azure
+  offers no L4), or a `g6.2xlarge` with one NVIDIA L4 on AWS. The cloud bills it by the hour while it runs.
 - To stop that, set `global.gpuMachineSet: none` in `values-global.yaml` **in your fork**, then commit and push,
   **before** you install, and bring your own GPU worker.
 - Removing a spoke from the hub, or uninstalling the pattern, does **not** delete that machine. See
@@ -42,7 +43,7 @@ How a spoke gets the server, step by step:
 2. ACM's policies install OpenShift GitOps on it and create the clustergroup app with
    `variants/hub/values-group-one.yaml`.
 3. On the spoke, an imperative job adds the GPU worker for that cloud
-   (`overrides/values-gpu-machineset-create-<AWS or GCP>.yaml`), and Argo CD installs Node Feature Discovery and the
+   (`overrides/values-gpu-machineset-create-<GCP, Azure or AWS>.yaml`), and Argo CD installs Node Feature Discovery and the
    NVIDIA GPU Operator (`overrides/values-gpu-operators-install.yaml`).
 4. The spoke builds the server image from `inference-server/` (about 17 minutes on the pattern's single-cluster AWS
    runs), and the server pod starts on the GPU node, downloads the model and turns Ready.
@@ -62,9 +63,10 @@ run the server. Added or changed:
   `9807772`. The server reads its token from `secret/data/global/hfmodel` here, and the rebuild-on-commit job of the
   single-cluster pattern is not included.
 - `overrides/values-gpu-machineset-create-AWS.yaml`: the framework's `create_machineset` job for AWS spokes.
-- `overrides/values-gpu-machineset-create-GCP.yaml` and `ansible/create-gpu-machineset-gcp.yaml`: the same for
-  Google Cloud spokes. The framework's job writes AWS MachineSets only, so this playbook copies the spoke's first
-  worker MachineSet and applies a `g2-standard-8` version of it, with the GPU taint and label.
+- `overrides/values-gpu-machineset-create-GCP.yaml`, `overrides/values-gpu-machineset-create-Azure.yaml` and
+  `ansible/create-gpu-machineset.yaml`: the same for Google Cloud and Azure spokes. The framework's job writes AWS
+  MachineSets only, so this playbook copies the spoke's first worker MachineSet and applies a GPU version of it, with
+  the GPU taint and label. The machine type per cloud is in `ansible/vars/gpu-machineset.yaml`.
 - `scripts/render-charts.sh`, `tests/run-offline.sh`, `tests/test_spoke.py` and `tests/ansible/`: the offline checks
   ([Local checks](#local-checks)).
 
@@ -77,13 +79,15 @@ run the server. Added or changed:
     spoke builds the server image;
   - a StorageClass that provisions volumes dynamically, for the model cache;
   - an untainted x86_64 worker for the image build, since a BuildConfig cannot tolerate the GPU taint;
-  - for the GPU machine job: an installer-provisioned cluster on AWS or Google Cloud. On AWS, a cluster installed into
-    existing subnets is not supported by the framework's job; use `gpuMachineSet: none` there.
+  - for the GPU machine job: an installer-provisioned cluster on Google Cloud, Azure or AWS. On AWS, a cluster
+    installed into existing subnets is not supported by the framework's job; use `gpuMachineSet: none` there.
 - **Cloud capacity for the GPU machine:**
   - AWS: quota for "Running On-Demand G and VT instances" of at least 8 vCPUs in the spoke's region (AWS's default
     is 0), and `g6.2xlarge` offered in the zone of the spoke's first worker MachineSet.
   - Google Cloud: quota for `NVIDIA_L4_GPUS` of at least 1 in the spoke's region, and `g2-standard-8` offered in the
     zone of the spoke's first worker MachineSet (for example `us-central1-a`, `-b` or `-c`).
+  - Azure: quota for "Standard NCASv3_T4 Family vCPUs" of at least 8 in the spoke's region, and
+    `Standard_NC8as_T4_v3` offered in the zone of the spoke's first worker MachineSet.
 - **On your workstation:** podman 4.3 or newer, git, and `oc` logged in to the hub.
 - **A fork of this repository**, cloned, with your branch pushed and an upstream set. Argo CD on the hub and on
   every spoke deploys what is in your fork on GitHub, not the files on your disk.
@@ -154,18 +158,18 @@ uninstalling the pattern does not delete the MachineSet.
 `tests/run-offline.sh` runs every check that needs no cluster, in the Validated Patterns utility container (it needs
 docker or podman and access to charts.validatedpatterns.io):
 
-- renders the hub and a `group-one` spoke on AWS, Google Cloud and Azure, with the GPU machine off, and with the
+- renders the hub and a `group-one` spoke on Google Cloud, Azure and AWS, with the GPU machine off, and with the
   cluster's own GPU operators, plus the hub's ACM policies and the server's charts on a spoke;
 - checks those renders (`tests/test_spoke.py`): the hub runs no GPU and no server, the policies target
   `clusterGroup=group-one`, each cloud gets its own GPU machine job, the server reads the token under `global` and
   builds from this repository;
-- syntax-checks the Google Cloud playbook and tests its MachineSet template against a sample MachineSet
-  (`tests/ansible/`).
+- syntax-checks the GPU playbook and tests its Google Cloud and Azure MachineSet templates against sample
+  MachineSets (`tests/ansible/`).
 
 ## Where this has run
 
-So far only the local checks above. The live runs come next: a hub on AWS with one spoke on AWS and one on Google
-Cloud. This section will list what they checked.
+So far only the local checks above. The live runs come next, in this order: a hub and a spoke on Google Cloud,
+then a spoke on Azure, then one on AWS. This section will list what they checked.
 
 ## Support
 
@@ -183,6 +187,6 @@ licensed under BSD-3-Clause, Copyright (c) 2026, Eugo; those files say so in the
 
 Red Hat, Red Hat OpenShift and OpenShift are trademarks or registered trademarks of Red Hat, LLC or its
 subsidiaries in the United States and other countries. vLLM and Ray are trademarks of LF Projects, LLC. NVIDIA and
-CUDA are trademarks or registered trademarks of NVIDIA Corporation. Google Cloud is a trademark of Google LLC. AWS is
-a trademark of Amazon.com, Inc. or its affiliates. Other names are trademarks of their respective owners. They are
+CUDA are trademarks or registered trademarks of NVIDIA Corporation. Google Cloud is a trademark of Google LLC. Azure
+is a trademark of the Microsoft group of companies. AWS is a trademark of Amazon.com, Inc. or its affiliates. Other names are trademarks of their respective owners. They are
 used here only to identify the software and services this pattern uses, and their use does not imply endorsement.

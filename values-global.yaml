@@ -12,9 +12,10 @@ global:
   # no GPU and no inference server.
 
   # GPU machine on each spoke. One of:
-  #   create - the spoke gets one GPU worker with one NVIDIA L4 GPU:
-  #            AWS g6.2xlarge (overrides/values-gpu-machineset-create-AWS.yaml),
-  #            Google Cloud g2-standard-8 (overrides/values-gpu-machineset-create-GCP.yaml).
+  #   create - the spoke gets one GPU worker:
+  #            Google Cloud g2-standard-8, one NVIDIA L4 (overrides/values-gpu-machineset-create-GCP.yaml),
+  #            Azure Standard_NC8as_T4_v3, one NVIDIA T4 (overrides/values-gpu-machineset-create-Azure.yaml),
+  #            AWS g6.2xlarge, one NVIDIA L4 (overrides/values-gpu-machineset-create-AWS.yaml).
   #            The cloud bills that machine by the hour while it runs.
   #   none   - no machine is added; bring your own GPU worker node.
   # On other platforms no machine is added, whatever this says.
