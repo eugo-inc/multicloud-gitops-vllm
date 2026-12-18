@@ -103,7 +103,9 @@ run the server. Added or changed:
     `Standard_NC8as_T4_v3` offered in the zone of the spoke's first worker MachineSet. To run the GPU machine as a
     Spot VM instead, set `spot: true` under `Azure` in `ansible/vars/gpu-machineset.yaml` in your fork before the
     machine is created. A Spot VM needs at least 8 vCPUs of the region's Spot vCPU quota, one pool shared by every VM
-    family, instead of the T4 family quota, and Azure can evict it at any time.
+    family, instead of the T4 family quota, and Azure can evict it at any time. If the job already created a GPU
+    machine (for example one that failed for lack of T4 quota), delete that Machine after the change so a Spot one
+    is created.
 - **On your workstation:** podman 4.3 or newer, git, and `oc` logged in to the hub.
 - **A fork of this repository**, cloned, with your branch pushed and an upstream set. Argo CD on the hub and on
   every spoke deploys what is in your fork on GitHub, not the files on your disk.
