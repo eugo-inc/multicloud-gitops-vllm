@@ -1,6 +1,7 @@
 {{/* Checks of the scale-out settings. Each rule fails the render with a message that
      names the key; the check itself renders nothing (templates/settings-check.yaml).
-     The server checks the same rules when it starts (inference-server/serve_app.py). */}}
+     The server checks its replica, GPU-share and stream-interval settings again when it
+     starts (inference-server/serve_app.py). */}}
 
 {{/* True when the value is a whole number (YAML gives float64, --set gives int64). */}}
 {{- define "ray-serve-llm.isWhole" -}}

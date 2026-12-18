@@ -55,9 +55,10 @@ How a spoke gets the server, step by step:
 
 ## What is in this repository
 
-Everything from Multicloud GitOps is kept as it is, except the single-cluster `standalone` variant and its test,
-which would not run the server, and two workflows that run only in the validatedpatterns organization
-(`.github/workflows/sync-rhdp-branch.yml` and `.github/workflows/update-metadata.yml`). Added or changed:
+Everything from Multicloud GitOps is kept as it is, except the single-cluster `standalone` variant
+(`variants/standalone/`) and its test (`tests/ci/test_standalone.py`), which would not run the server, and two
+workflows that run only in the validatedpatterns organization (`.github/workflows/sync-rhdp-branch.yml` and
+`.github/workflows/update-metadata.yml`). Added or changed, besides this README, which is rewritten for this pattern:
 
 - `variants/hub/values-group-one.yaml`: the spoke group, now with the `vllm-inference` namespace and the
   `ray-serve-llm` app, and Node Feature Discovery and the NVIDIA GPU Operator (namespaces, subscriptions, and the
@@ -85,7 +86,8 @@ which would not run the server, and two workflows that run only in the validated
   cluster's default (see [Prerequisites](#prerequisites)).
 - `scripts/render-charts.sh`, `tests/run-offline.sh`, `tests/lint.sh`, `tests/test_spoke.py` and `tests/ansible/`: the
   offline checks ([Local checks](#local-checks)); `.gitignore` leaves out their output.
-- `.ansible-lint` and `.github/linters/`: settings for the repository's lint workflows.
+- `.ansible-lint` and `.github/linters/`: settings for the repository's lint workflows, and
+  `.github/workflows/jsonschema.yaml`: a step that checks this pattern's values files under `variants/hub/`.
 
 ## Prerequisites
 
