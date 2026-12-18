@@ -1,0 +1,11 @@
+# Super linter's ruff settings (its template: line length 120, E203 off), except for the
+# server code in inference-server/, which is copied from vllm-ray-inference-server and keeps
+# that repository's style (typing.Dict and Optional, broad excepts marked with noqa). flake8
+# still checks it, and tests/run-offline.sh byte-compiles it.
+cache-dir = "/tmp/.ruff_cache"
+line-length = 120
+extend-exclude = ["inference-server"]
+force-exclude = true
+
+[lint]
+ignore = ["E203"]

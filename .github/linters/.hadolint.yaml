@@ -1,0 +1,8 @@
+---
+# Super linter's hadolint settings (its template: fail on warnings), with one rule off.
+ignored:
+  # DL3041 asks for pinned dnf package versions. inference-server/Containerfile installs the
+  # distribution's packages on a CUDA base image pinned by digest; pinning each package would
+  # break the build whenever the UBI repositories drop an old release.
+  - DL3041
+failure-threshold: warning

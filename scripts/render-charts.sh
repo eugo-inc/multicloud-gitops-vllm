@@ -41,6 +41,9 @@
 #   clustergroup/<case>.listed      spokes only: every file the ACM policy lists, resolved
 #   clustergroup-version.yaml       the clustergroup chart version rendered, and the newest one
 #                                   main.multiSourceConfig.clusterGroupChartVersion allows
+#   acm-version.yaml                the same for the acm chart and the range
+#                                   clusterGroup.applications.acm.chartVersion in
+#                                   variants/hub/values-hub.yaml allows
 #   acm/hub.yaml                    the acm chart as the hub renders it (spoke policies)
 #   charts/<chart>-<platform>.yaml  each spoke chart (ray-serve-llm, nfd-config,
 #                                   nvidia-gpu-config) as Argo CD renders it on that spoke
@@ -73,6 +76,8 @@ UTILITY_IMAGE="${UTILITY_IMAGE:-quay.io/validatedpatterns/utility-container@sha2
 # set. The renders use the pin, so that they do not change by themselves; the script warns when
 # a newer chart in that range is out, and the pin should then follow it.
 CLUSTERGROUP_CHART_VERSION="${CLUSTERGROUP_CHART_VERSION:-0.9.62}"
+# The acm chart the hub pulls: variants/hub/values-hub.yaml asks for "0.2.*", and 0.2.13 was the
+# newest when this pin was set. Pinned and checked the same way as the clustergroup chart.
 ACM_CHART_VERSION="${ACM_CHART_VERSION:-0.2.13}"
 # The chart `make install` renders (oci://quay.io/validatedpatterns/pattern-install, newest
 # at install time); pinned here so the renders do not change by themselves.
@@ -115,15 +120,38 @@ mkdir -p "${RENDER_DIR}/clustergroup" "${RENDER_DIR}/charts" "${RENDER_DIR}/acm"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
-# The clustergroup chart the clusters would pull today, against the pin.
-CLUSTERGROUP_RANGE="$(yq -r '.main.multiSourceConfig.clusterGroupChartVersion' values-global.yaml)"
-CLUSTERGROUP_NEWEST="$(helm show chart clustergroup --repo "${CHART_REPO}" --version "${CLUSTERGROUP_RANGE}" | yq -r '.version')"
-printf 'range: "%s"\nnewest: "%s"\nrendered: "%s"\n' "${CLUSTERGROUP_RANGE}" "${CLUSTERGROUP_NEWEST}" \
-  "${CLUSTERGROUP_CHART_VERSION}" > "${RENDER_DIR}/clustergroup-version.yaml"
-if [[ "${CLUSTERGROUP_NEWEST}" != "${CLUSTERGROUP_CHART_VERSION}" ]]; then
-  echo "WARNING: the clusters would pull clustergroup ${CLUSTERGROUP_NEWEST} (\"${CLUSTERGROUP_RANGE}\"), but these" \
-    "renders use ${CLUSTERGROUP_CHART_VERSION}: set CLUSTERGROUP_CHART_VERSION in scripts/render-charts.sh" >&2
-fi
+# Runs a command up to 3 times, 5 s apart: one slow chart download should not fail the run.
+retry() {
+  local try
+  for try in 1 2 3; do
+    if "$@"; then return 0; fi
+    echo "retry: attempt ${try} of 3 failed: $*" >&2
+    sleep 5
+  done
+  return 1
+}
+
+# The chart the clusters would pull today for a version range, against the pin. Arguments: chart
+# name, range, pinned version, the variable that sets the pin, and the output file.
+check_pin() {
+  local chart="$1" range="$2" pinned="$3" variable="$4" out="$5" newest
+  newest="$(retry helm show chart "${chart}" --repo "${CHART_REPO}" --version "${range}" | yq -r '.version')"
+  printf 'range: "%s"\nnewest: "%s"\nrendered: "%s"\n' "${range}" "${newest}" "${pinned}" > "${RENDER_DIR}/${out}"
+  if [[ "${newest}" != "${pinned}" ]]; then
+    echo "WARNING: the clusters would pull ${chart} ${newest} (\"${range}\"), but these" \
+      "renders use ${pinned}: set ${variable} in scripts/render-charts.sh" >&2
+  fi
+}
+check_pin clustergroup "$(yq -r '.main.multiSourceConfig.clusterGroupChartVersion' values-global.yaml)" \
+  "${CLUSTERGROUP_CHART_VERSION}" CLUSTERGROUP_CHART_VERSION clustergroup-version.yaml
+check_pin acm "$(yq -r '.clusterGroup.applications.acm.chartVersion' variants/hub/values-hub.yaml)" \
+  "${ACM_CHART_VERSION}" ACM_CHART_VERSION acm-version.yaml
+
+# Each chart is downloaded once, and every render below reads the local copy.
+retry helm pull clustergroup --repo "${CHART_REPO}" --version "${CLUSTERGROUP_CHART_VERSION}" \
+  --untar --untardir "${WORK}/charts" >/dev/null
+retry helm pull acm --repo "${CHART_REPO}" --version "${ACM_CHART_VERSION}" \
+  --untar --untardir "${WORK}/charts" >/dev/null
 
 # The OpenShift version of every cluster in the renders.
 CLUSTER_VERSION=4.20
@@ -207,7 +235,7 @@ render_hub() {
   hub_value_files "${platform}" "${domain}"
   operator_sets "${platform}" "${domain}"
   printf '%s\n' "${FILES[@]}" > "${RENDER_DIR}/clustergroup/${name}.valuefiles"
-  helm template "${PATTERN}-hub" clustergroup --repo "${CHART_REPO}" --version "${CLUSTERGROUP_CHART_VERSION}" \
+  helm template "${PATTERN}-hub" "${WORK}/charts/clustergroup" \
     "${FARGS[@]}" "${SETS[@]}" > "${RENDER_DIR}/clustergroup/${name}.yaml"
   echo "rendered clustergroup/${name}.yaml with: ${FILES[*]}"
 }
@@ -217,7 +245,7 @@ render_hub() {
 render_acm() {
   local name="$1"
   operator_sets AWS hub.example.com
-  helm template acm acm --repo "${CHART_REPO}" --version "${ACM_CHART_VERSION}" \
+  helm template acm "${WORK}/charts/acm" \
     --namespace open-cluster-management -f values-global.yaml -f variants/hub/values-hub.yaml \
     "${SETS[@]}" > "${RENDER_DIR}/acm/${name}.yaml"
   echo "rendered acm/${name}.yaml"
@@ -241,13 +269,14 @@ render_spoke() {
   app_args policy "${RENDER_DIR}/acm/${acm}.yaml" group-one --root "${root}" \
     --fact "platform=${platform}" --fact "version=${CLUSTER_VERSION}" \
     --fact "domain=apps.${cluster}.example.com" --fact "region=${region}"
-  if [[ "${META_CHART}" != clustergroup || "${META_VERSION}" != "${CLUSTERGROUP_CHART_VERSION}" ]]; then
-    echo "render_spoke: the policy names chart ${META_CHART} ${META_VERSION}" >&2
+  if [[ "${META_CHART}" != clustergroup || "${META_VERSION}" != "${CLUSTERGROUP_CHART_VERSION}" \
+    || "${META_REPO}" != "${CHART_REPO}" ]]; then
+    echo "render_spoke: the policy names chart ${META_CHART} ${META_VERSION} from ${META_REPO}" >&2
     return 1
   fi
   cp "${WORK}/app/used" "${RENDER_DIR}/clustergroup/${name}.valuefiles"
   cp "${WORK}/app/listed" "${RENDER_DIR}/clustergroup/${name}.listed"
-  helm template "${META_RELEASE}" "${META_CHART}" --repo "${META_REPO}" --version "${META_VERSION}" \
+  helm template "${META_RELEASE}" "${WORK}/charts/clustergroup" \
     --namespace "${META_NAMESPACE}" "${ARGS[@]}" > "${RENDER_DIR}/clustergroup/${name}.yaml"
   echo "rendered clustergroup/${name}.yaml with: $(tr '\n' ' ' < "${WORK}/app/used")"
 }
@@ -320,7 +349,7 @@ render_spoke_charts spoke-reuse -AWS-reuse "${FORK}" ray-serve-llm
 # The pattern-install chart as `make install` renders it (rhvp.cluster_utils install_settings:
 # -f values-global.yaml, the remote URL and branch, and with TOKEN_SECRET the Secret's name
 # and namespace), which makes the Pattern object the operator reads.
-helm pull oci://quay.io/validatedpatterns/pattern-install --version "${PATTERN_INSTALL_CHART_VERSION}" \
+retry helm pull oci://quay.io/validatedpatterns/pattern-install --version "${PATTERN_INSTALL_CHART_VERSION}" \
   --untar --untardir "${WORK}" >/dev/null
 render_install() {
   local name="$1"

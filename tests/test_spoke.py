@@ -6,6 +6,7 @@ Patterns utility container (it has helm, yq, ansible, PyYAML and pytest).
 
 import fnmatch
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,8 @@ RENDER = Path(os.environ.get("RENDER_DIR", REPO / ".render"))
 def docs(rel):
     path = RENDER / rel
     if not path.exists():
-        pytest.skip(f"{rel} not rendered; run tests/run-offline.sh")
+        # A failure, not a skip: a render case dropped from render-charts.sh must not pass.
+        pytest.fail(f"{rel} not rendered; run tests/run-offline.sh")
     return [d for d in yaml.safe_load_all(path.read_text()) if d]
 
 
@@ -27,11 +29,19 @@ def by_kind(ds, kind):
 
 
 def imperative_jobs(ds):
-    cronjobs = [d for d in ds if d["kind"] == "CronJob" and d["metadata"]["name"] == "imperative-cronjob"]
+    cronjobs = [
+        d
+        for d in ds
+        if d["kind"] == "CronJob" and d["metadata"]["name"] == "imperative-cronjob"
+    ]
     assert len(cronjobs) == 1
     spec = cronjobs[0]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     containers = spec.get("initContainers", []) + spec.get("containers", [])
-    return {c["name"]: c for c in containers if c["name"] not in ("fetch-ca", "git-init", "done")}
+    return {
+        c["name"]: c
+        for c in containers
+        if c["name"] not in ("fetch-ca", "git-init", "done")
+    }
 
 
 def values(rel):
@@ -129,7 +139,9 @@ def test_hub_policies_target_group_one():
     ds = docs("acm/hub.yaml")
     placements = by_kind(ds, "Placement")
     assert "group-one-placement" in placements
-    selector = placements["group-one-placement"]["spec"]["predicates"][0]["requiredClusterSelector"]
+    selector = placements["group-one-placement"]["spec"]["predicates"][0][
+        "requiredClusterSelector"
+    ]
     assert selector["labelSelector"]["matchLabels"] == {"clusterGroup": "group-one"}
 
 
@@ -140,11 +152,24 @@ def test_name_length_limit():
         assert len(pattern) + 2 * len(group) < 47, group
 
 
-def test_renders_use_a_chart_the_clusters_can_pull():
-    # values-global.yaml asks for a version range ("0.9.*"); the clusters pull the newest
-    # chart in it, and render-charts.sh warns when its pin is older than that.
-    versions = yaml.safe_load((RENDER / "clustergroup-version.yaml").read_text())
-    assert versions["range"] == values("values-global.yaml")["main"]["multiSourceConfig"]["clusterGroupChartVersion"]
+@pytest.mark.parametrize("chart", ["clustergroup", "acm"])
+def test_renders_use_a_chart_the_clusters_can_pull(chart):
+    # values-global.yaml (clustergroup) and variants/hub/values-hub.yaml (acm) ask for a version
+    # range ("0.9.*", "0.2.*"); the clusters pull the newest chart in it, and render-charts.sh
+    # warns when its pin is older than that.
+    path = RENDER / f"{chart}-version.yaml"
+    if not path.exists():
+        pytest.fail(f"{chart}-version.yaml not rendered; run tests/run-offline.sh")
+    versions = yaml.safe_load(path.read_text())
+    if chart == "clustergroup":
+        wanted = values("values-global.yaml")["main"]["multiSourceConfig"][
+            "clusterGroupChartVersion"
+        ]
+    else:
+        wanted = values("variants/hub/values-hub.yaml")["clusterGroup"]["applications"][
+            "acm"
+        ]["chartVersion"]
+    assert versions["range"] == wanted
     assert fnmatch.fnmatch(versions["rendered"], versions["range"])
     assert fnmatch.fnmatch(versions["newest"], versions["range"])
 
@@ -186,7 +211,9 @@ def test_spoke_gets_server_and_gpu_operators(case):
 
 
 def test_gpu_operator_namespace_is_scraped_by_cluster_monitoring():
-    ns = by_kind(docs("clustergroup/spoke-gcp.yaml"), "Namespace")["nvidia-gpu-operator"]
+    ns = by_kind(docs("clustergroup/spoke-gcp.yaml"), "Namespace")[
+        "nvidia-gpu-operator"
+    ]
     assert ns["metadata"]["labels"]["openshift.io/cluster-monitoring"] == "true"
 
 
@@ -197,7 +224,9 @@ def test_spoke_reuse_installs_no_gpu_operator():
     assert ("Application", "ray-serve-llm") in names
     assert not (GPU_OBJECTS & names)
     # The server chart accepts global.gpuOperators: reuse.
-    assert ("Deployment", "ray-serve-llm") in kinds_names(docs("charts/ray-serve-llm-AWS-reuse.yaml"))
+    assert ("Deployment", "ray-serve-llm") in kinds_names(
+        docs("charts/ray-serve-llm-AWS-reuse.yaml")
+    )
 
 
 def test_gpu_operators_switch_matches_the_group_file():
@@ -227,13 +256,19 @@ def test_no_gpu_machine_job(case):
     ds = docs(f"clustergroup/{case}.yaml")
     assert list(imperative_jobs(ds)) == ["hello-world"]
     role = by_kind(ds, "ClusterRole")["imperative-cluster-role"]
-    assert not any("machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"])
+    assert not any(
+        "machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"]
+    )
 
 
 @pytest.mark.parametrize("case", SPOKES)
 def test_imperative_role_can_write_machinesets(case):
-    role = by_kind(docs(f"clustergroup/{case}.yaml"), "ClusterRole")["imperative-cluster-role"]
-    assert any("machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"])
+    role = by_kind(docs(f"clustergroup/{case}.yaml"), "ClusterRole")[
+        "imperative-cluster-role"
+    ]
+    assert any(
+        "machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"]
+    )
 
 
 @pytest.mark.parametrize("case", SPOKES)
@@ -307,7 +342,11 @@ def test_gpu_operator_tolerates_every_gpu_taint_the_server_does(platform):
 # OpenShift creates there. Other clouds keep their cluster's default class.
 
 GCP_DISK_CLASS = "ssd-csi"
-GCP_SERVER_RENDERS = ["ray-serve-llm-GCP", "ray-serve-llm-GCP-private", "ray-serve-llm-GCP-cache-node"]
+GCP_SERVER_RENDERS = [
+    "ray-serve-llm-GCP",
+    "ray-serve-llm-GCP-private",
+    "ray-serve-llm-GCP-cache-node",
+]
 
 
 def pvcs(rel):
@@ -325,7 +364,10 @@ def test_gcp_server_volumes_use_a_disk_g2_attaches(render):
 def test_gcp_compile_cache_volume_uses_the_same_class():
     claims = pvcs("charts/ray-serve-llm-GCP-cache-node.yaml")
     assert set(claims) == {"ray-serve-llm-models", "ray-serve-llm-compile-cache"}
-    assert claims["ray-serve-llm-compile-cache"]["spec"]["storageClassName"] == GCP_DISK_CLASS
+    assert (
+        claims["ray-serve-llm-compile-cache"]["spec"]["storageClassName"]
+        == GCP_DISK_CLASS
+    )
 
 
 @pytest.mark.parametrize("platform", ["AWS", "Azure"])
@@ -366,6 +408,44 @@ def test_build_source_is_in_this_repo():
         assert (REPO / "inference-server" / lock).is_file()
 
 
+def server_module():
+    """inference-server/serve_app.py, imported as the image runs it (next to rhvp_scale.py).
+    Reading and checking its config needs no Ray, vLLM or GPU."""
+    sys.path.insert(0, str(REPO / "inference-server"))
+    try:
+        import serve_app
+    finally:
+        sys.path.pop(0)
+    return serve_app
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_server_accepts_the_config_the_chart_renders(platform, tmp_path):
+    # The server reads llm.yaml from the chart's ConfigMap, and RHVP_* overrides from its
+    # environment, only when it starts; a value it refuses would show on a spoke, after the
+    # image build. Here the server's own code reads what the chart renders on each cloud.
+    serve_app = server_module()
+    ds = docs(f"charts/ray-serve-llm-{platform}.yaml")
+    config = by_kind(ds, "ConfigMap")["ray-serve-llm-config"]["data"]["llm.yaml"]
+    (server,) = [
+        c
+        for c in by_kind(ds, "Deployment")["ray-serve-llm"]["spec"]["template"]["spec"][
+            "containers"
+        ]
+        if c["name"] == "server"
+    ]
+    env = {e["name"]: e["value"] for e in server.get("env", []) if "value" in e}
+    path = tmp_path / "llm.yaml"
+    path.write_text(config)
+    cfg = serve_app.load_config(str(path), env=env)
+    model = values("values-global.yaml")["global"]["model"]
+    assert cfg["model_id"] == model["id"]
+    assert cfg["model_source"] == model["source"]
+    assert cfg["model_revision"] == model["revision"]
+    kwargs = serve_app.build_llm_config_kwargs(cfg)
+    assert kwargs["model_loading_config"]["model_id"] == model["id"]
+
+
 # ---- secrets -------------------------------------------------------------------------------
 
 
@@ -384,8 +464,12 @@ def test_secret_template_token_is_global():
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_gpu_machine_files_restate_group_jobs(platform):
     # imperative.jobs is a list, and a later values file replaces it whole.
-    group_jobs = values("variants/hub/values-group-one.yaml")["clusterGroup"]["imperative"]["jobs"]
-    jobs = values(f"variants/hub/values-{platform}-group-one.yaml")["clusterGroup"]["imperative"]["jobs"]
+    group_jobs = values("variants/hub/values-group-one.yaml")["clusterGroup"][
+        "imperative"
+    ]["jobs"]
+    jobs = values(f"variants/hub/values-{platform}-group-one.yaml")["clusterGroup"][
+        "imperative"
+    ]["jobs"]
     assert jobs[: len(group_jobs)] == group_jobs
     assert [j["name"] for j in jobs[len(group_jobs) :]] == ["create-gpu-machineset"]
 
@@ -441,7 +525,9 @@ def test_private_policies_copy_repo_secret_to_spokes():
     copies = {o["metadata"]["namespace"]: o for o in objects if o["kind"] == "Secret"}
     secret = copies[VP_ARGO_NAMESPACE]
     assert secret["metadata"]["name"] == REPO_CREDENTIALS
-    assert secret["metadata"]["labels"]["argocd.argoproj.io/secret-type"] == "repository"
+    assert (
+        secret["metadata"]["labels"]["argocd.argoproj.io/secret-type"] == "repository"
+    )
     assert "copySecretData" in secret["data"]
     placement = by_kind(ds, "Placement")["private-group-one-placement"]
     selector = placement["spec"]["predicates"][0]["requiredClusterSelector"]
@@ -503,13 +589,18 @@ def test_private_server_build_uses_ssh_key_from_vault():
     assert refs["sshKnownHosts"]["property"] == "sshKnownHosts"
     bc = by_kind(ds, "BuildConfig")["ray-serve-llm"]
     assert bc["spec"]["source"]["sourceSecret"] == {"name": PRIVATE_BUILD_SECRET}
-    assert bc["spec"]["source"]["git"]["uri"] == "git@github.com:example/multicloud-gitops-vllm.git"
+    assert (
+        bc["spec"]["source"]["git"]["uri"]
+        == "git@github.com:example/multicloud-gitops-vllm.git"
+    )
 
 
 def test_private_server_chart_differs_only_in_the_build():
     public = docs("charts/ray-serve-llm-GCP.yaml")
     private = docs("charts/ray-serve-llm-GCP-private.yaml")
-    assert kinds_names(private) - kinds_names(public) == {("ExternalSecret", PRIVATE_BUILD_SECRET)}
+    assert kinds_names(private) - kinds_names(public) == {
+        ("ExternalSecret", PRIVATE_BUILD_SECRET)
+    }
     assert kinds_names(public) <= kinds_names(private)
     skip = {("BuildConfig", "ray-serve-llm"), ("ExternalSecret", PRIVATE_BUILD_SECRET)}
     pub = {(d["kind"], d["metadata"]["name"]): d for d in public}
@@ -554,7 +645,10 @@ def test_secret_template_private_repo_entries():
     assert vault["vaultPrefixes"] == ["global"]
     vault_fields = [f["name"] for f in vault["fields"]]
     for name in ("sshPrivateKey", "sshKnownHosts"):
-        assert fields[name]["path"] == {f["name"]: f for f in vault["fields"]}[name]["path"]
+        assert (
+            fields[name]["path"]
+            == {f["name"]: f for f in vault["fields"]}[name]["path"]
+        )
 
     # The chart reads exactly that Vault secret and those fields.
     chart = values("charts/all/ray-serve-llm/values.yaml")["build"]["privateRepo"]

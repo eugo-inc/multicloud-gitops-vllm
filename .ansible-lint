@@ -2,6 +2,12 @@
 ---
 offline: false
 
+# ansible/create-gpu-machineset.yaml runs in the utility container, which ships the
+# kubernetes.core collection. The lint workflow's runner does not have it.
+mock_modules:
+  - kubernetes.core.k8s
+  - kubernetes.core.k8s_info
+
 exclude_paths:
   - .cache/
   - .github/

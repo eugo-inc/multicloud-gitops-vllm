@@ -39,17 +39,22 @@ import yaml
 # acm.app.policies.multisourcevaluefiles and acm.app.policies.helmparameters), each mapped to
 # the fact it reads.
 INGRESS = '(lookup "config.openshift.io/v1" "Ingress" "" "cluster").spec.domain'
-VERSION_PART = '(semver (index (lookup "config.openshift.io/v1" "ClusterVersion" "" "version").status.history 0).version)'
+PLATFORM = '(lookup "config.openshift.io/v1" "Infrastructure" "" "cluster").spec.platformSpec.type'
+CLUSTER_VERSION = '(lookup "config.openshift.io/v1" "ClusterVersion" "" "version")'
+VERSION_PART = f"(semver (index {CLUSTER_VERSION}.status.history 0).version)"
+VERSION = f'printf "%d.%d" ({VERSION_PART}.Major) ({VERSION_PART}.Minor)'
 EXPRESSIONS = {
-    '(lookup "config.openshift.io/v1" "Infrastructure" "" "cluster").spec.platformSpec.type': lambda f: f["platform"],
-    f'printf "%d.%d" ({VERSION_PART}.Major) ({VERSION_PART}.Minor)': lambda f: f["version"],
+    PLATFORM: lambda f: f["platform"],
+    VERSION: lambda f: f["version"],
     f'(split "." {INGRESS})._1': lambda f: f["domain"].split(".")[1],
     INGRESS: lambda f: f["domain"],
     f'{INGRESS} | replace "apps." ""': lambda f: f["domain"].replace("apps.", ""),
 }
 TEMPLATE = re.compile(r"\{\{-?\s*(.*?)\s*-?\}\}")
 # global.clusterRegion: several templates in one value; the region however it is found.
-REGION_START = '{{ $infra := (lookup "config.openshift.io/v1" "Infrastructure" "" "cluster") }}'
+REGION_START = (
+    '{{ $infra := (lookup "config.openshift.io/v1" "Infrastructure" "" "cluster") }}'
+)
 KNOWN_ENV = ("ARGOCD_APP_NAME", "ARGOCD_APP_NAMESPACE")
 
 
@@ -98,7 +103,9 @@ def clean_set(value):
 
 def policy_app(docs, group):
     name = f"{group}-clustergroup-policy"
-    policies = [d for d in docs if d.get("kind") == "Policy" and d["metadata"]["name"] == name]
+    policies = [
+        d for d in docs if d.get("kind") == "Policy" and d["metadata"]["name"] == name
+    ]
     if len(policies) != 1:
         die(f"{len(policies)} Policy named {name}")
     apps = [
@@ -113,7 +120,11 @@ def policy_app(docs, group):
 
 
 def named_app(docs, name):
-    apps = [d for d in docs if d.get("kind") == "Application" and d["metadata"]["name"] == name]
+    apps = [
+        d
+        for d in docs
+        if d.get("kind") == "Application" and d["metadata"]["name"] == name
+    ]
     if len(apps) != 1:
         die(f"{len(apps)} Applications named {name}")
     return apps[0]
@@ -141,14 +152,21 @@ def main():
     sources = spec.get("sources") or [spec["source"]]
     helm_sources = [s for s in sources if "helm" in s]
     if len(helm_sources) != 1:
-        die(f"{len(helm_sources)} helm sources in Application {app['metadata']['name']}")
+        die(
+            f"{len(helm_sources)} helm sources in Application {app['metadata']['name']}"
+        )
     src = helm_sources[0]
     helm = src["helm"]
     if not helm.get("ignoreMissingValueFiles"):
-        die("ignoreMissingValueFiles is not set: a missing value file would fail the sync")
+        die(
+            "ignoreMissingValueFiles is not set: a missing value file would fail the sync"
+        )
     namespace = spec["destination"]["namespace"]
     release = helm.get("releaseName") or app["metadata"]["name"]
-    env = {"ARGOCD_APP_NAME": app["metadata"]["name"], "ARGOCD_APP_NAMESPACE": namespace}
+    env = {
+        "ARGOCD_APP_NAME": app["metadata"]["name"],
+        "ARGOCD_APP_NAMESPACE": namespace,
+    }
 
     root = Path(a.root)
     out = Path(a.out)

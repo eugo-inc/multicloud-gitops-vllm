@@ -1,0 +1,6 @@
+# Super linter's black settings: its defaults (line length 88), as for the files from
+# Multicloud GitOps, except for the server code in inference-server/. That code is copied
+# from vllm-ray-inference-server, whose style it keeps (lines up to 120 characters, noqa
+# comments on the line they apply to); flake8 still checks it.
+[tool.black]
+force-exclude = '/inference-server/'
