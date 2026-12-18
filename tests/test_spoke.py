@@ -279,6 +279,28 @@ def test_server_chart_on_spoke(platform):
     assert dep["spec"]["strategy"]["type"] == "Recreate"
 
 
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_gpu_operator_tolerates_every_gpu_taint_the_server_does(platform):
+    # The GPU Operator's node daemonsets (driver, device plugin, feature discovery) must run on
+    # every node the server can land on: a taint with the key nvidia.com/gpu and any value,
+    # the pattern's own nvidia.com/gpu=true or a GPU worker of your own. A list in the
+    # ClusterPolicy replaces the operator's default (key nvidia.com/gpu, operator Exists).
+    policy = by_kind(
+        docs(f"charts/nvidia-gpu-config-{platform}.yaml"), "ClusterPolicy"
+    )["nvidia-gpu-cluster-policy"]
+    tolerations = policy["spec"]["daemonsets"]["tolerations"]
+    assert {
+        "key": "nvidia.com/gpu",
+        "operator": "Exists",
+        "effect": "NoSchedule",
+    } in tolerations
+    dep = by_kind(docs(f"charts/ray-serve-llm-{platform}.yaml"), "Deployment")[
+        "ray-serve-llm"
+    ]
+    server = dep["spec"]["template"]["spec"]["tolerations"]
+    assert server == [{"key": "nvidia.com/gpu", "operator": "Exists"}]
+
+
 # ---- the server's volumes on Google Cloud (overrides/values-GCP.yaml) ----------------------
 # OpenShift's default StorageClass on Google Cloud, standard-csi, makes pd-standard disks,
 # which the G2 GPU worker (g2-standard-8) cannot attach. ssd-csi (pd-ssd) is the other class

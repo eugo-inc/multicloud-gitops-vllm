@@ -2,9 +2,13 @@
 # Adapted from validatedpatterns-sandbox/ai-quickstart-rag, Apache-2.0
 # (charts/nvidia-config/templates/config.yaml). Added: the SkipDryRunOnMissingResource
 # sync option, so Argo CD can sync this before the GPU Operator has installed its CRD.
-# daemonsets.tolerations matches the taint the GPU MachineSet puts on its node
-# (variants/hub/values-<AWS, GCP or Azure>-group-one.yaml); without it the driver and
-# device plugin never run there.
+# daemonsets.tolerations is the GPU Operator's own default for its node daemonsets,
+# written out: any taint with the key nvidia.com/gpu and the effect NoSchedule, whatever
+# its value. That covers the taint the GPU MachineSet puts on its node
+# (nvidia.com/gpu=true:NoSchedule, variants/hub/values-<AWS, GCP or Azure>-group-one.yaml)
+# and a GPU worker of your own tainted with that key, as the server tolerates
+# (charts/all/ray-serve-llm, gpu.taintKey). A list set here replaces the operator's
+# default, so keep it at least this wide.
 apiVersion: nvidia.com/v1
 kind: ClusterPolicy
 metadata:
@@ -100,7 +104,7 @@ spec:
     tolerations:
       - effect: NoSchedule
         key: nvidia.com/gpu
-        value: 'true'
+        operator: Exists
     updateStrategy: RollingUpdate
   sandboxWorkloads:
     defaultWorkload: container
