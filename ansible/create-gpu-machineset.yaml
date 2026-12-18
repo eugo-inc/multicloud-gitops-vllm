@@ -14,7 +14,8 @@
 #
 # The cloud bills the machine by the hour while it runs. It needs GPU quota in
 # the cluster's region (Google Cloud NVIDIA_L4_GPUS; Azure "Standard NCASv3_T4
-# Family vCPUs"), and the copied MachineSet's zone must offer that machine type.
+# Family vCPUs", or the region's Spot vCPU quota with gpu_platforms.Azure.spot true),
+# and the copied MachineSet's zone must offer that machine type.
 - name: Add one GPU worker on a Google Cloud or Azure spoke
   hosts: localhost
   connection: local

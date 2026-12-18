@@ -17,4 +17,11 @@ gpu_platforms:
     # One NVIDIA T4 GPU, 8 vCPUs, 56 GB. Azure offers no L4.
     machine_type: Standard_NC8as_T4_v3
     disk_type: Premium_LRS
+    # true: ask for a Spot VM (providerSpec spotVMOptions: {}). Azure can evict it at any
+    # time, and it counts against the region's Spot vCPU quota, one pool for every VM
+    # family, instead of the T4 family quota. It applies only to machines created after
+    # the change, and Azure cannot turn a regular VM into a Spot VM. Setting it back to
+    # false does not remove spotVMOptions from a GPU MachineSet the job already applied:
+    # delete that MachineSet too, and the job creates a regular one on its next run.
+    spot: false
     template: gpu-machineset-azure.yaml.j2

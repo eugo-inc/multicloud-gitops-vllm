@@ -100,6 +100,9 @@
           - ms.spec.template.spec.metadata.labels['node-role.kubernetes.io/nvidia-gpu'] == ''
           - "ms.spec.template.spec.taints == [{'key': 'nvidia.com/gpu', 'value': 'true', 'effect': 'NoSchedule'}]"
           - pv.vmSize == 'Standard_NC8as_T4_v3'
+          # Spot is off by default: a regular VM.
+          - gpu_platforms.Azure.spot is false
+          - pv.spotVMOptions is not defined
           - pv.osDisk.diskSizeGB == 128
           - pv.osDisk.managedDisk.storageAccountType == 'Premium_LRS'
           - pv.osDisk.osType == 'Linux'
@@ -116,3 +119,56 @@
           - pv.credentialsSecret == src_pv.credentialsSecret
           - pv.kind == 'AzureMachineProviderSpec'
         fail_msg: "GPU MachineSet render is wrong: {{ ms | to_nice_yaml }}"
+
+- name: Render the Azure GPU MachineSet as a Spot VM from a fixture
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../ansible/vars/gpu-machineset.yaml
+  vars:
+    rhvp_machinesets: "{{ lookup('ansible.builtin.file', 'fixtures/azure-machinesets.yaml') | from_yaml }}"
+    rhvp_infrastructure_name: mcgv-q4w9z
+    rhvp_gpu: "{{ gpu_platforms.Azure | combine({'spot': true}) }}"
+  tasks:
+    - name: Pick the source the way the playbook does
+      ansible.builtin.set_fact:
+        rhvp_source_machineset: >-
+          {{ rhvp_machinesets.resources
+             | rejectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
+             | first }}
+
+    - name: Render with spot true
+      ansible.builtin.set_fact:
+        ms: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+
+    - name: Render with the default settings, to compare
+      vars:
+        rhvp_gpu: "{{ gpu_platforms.Azure }}"
+      ansible.builtin.set_fact:
+        ms_default: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+
+    - name: Render with spot as the quoted string "false" in the vars file
+      vars:
+        rhvp_gpu: "{{ gpu_platforms.Azure | combine({'spot': 'false'}) }}"
+      ansible.builtin.set_fact:
+        ms_string_false: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+
+    - name: Check the result
+      vars:
+        pv: "{{ ms.spec.template.spec.providerSpec.value }}"
+        pv_default: "{{ ms_default.spec.template.spec.providerSpec.value }}"
+      ansible.builtin.assert:
+        that:
+          # Exactly the shape the OpenShift docs give for Azure Spot VMs; no maxPrice, so
+          # Azure caps the price at the regular one and evicts only for capacity.
+          - pv.spotVMOptions is defined
+          - pv.spotVMOptions == {}
+          - pv.vmSize == 'Standard_NC8as_T4_v3'
+          - pv.kind == 'AzureMachineProviderSpec'
+          # Nothing else changes.
+          - pv_default.spotVMOptions is not defined
+          - (pv | dict2items | rejectattr('key', 'equalto', 'spotVMOptions') | items2dict) == pv_default
+          - "(ms_default | combine({'spec': {'template': {'spec': {'providerSpec': {'value': {'spotVMOptions': {}}}}}}}, recursive=true)) == ms"
+          - ms_string_false == ms_default
+        fail_msg: "Spot GPU MachineSet render is wrong: {{ ms | to_nice_yaml }}"
