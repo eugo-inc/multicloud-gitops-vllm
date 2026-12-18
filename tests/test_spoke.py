@@ -186,6 +186,67 @@ def test_server_chart_on_spoke(platform):
     assert dep["spec"]["strategy"]["type"] == "Recreate"
 
 
+# ---- the server's volumes on Google Cloud (overrides/values-GCP.yaml) ----------------------
+# OpenShift's default StorageClass on Google Cloud, standard-csi, makes pd-standard disks,
+# which the G2 GPU worker (g2-standard-8) cannot attach. ssd-csi (pd-ssd) is the other class
+# OpenShift creates there. Other clouds keep their cluster's default class.
+
+GCP_DISK_CLASS = "ssd-csi"
+GCP_SERVER_RENDERS = ["ray-serve-llm-GCP", "ray-serve-llm-GCP-private", "ray-serve-llm-GCP-cache-node"]
+
+
+def pvcs(rel):
+    return by_kind(docs(rel), "PersistentVolumeClaim")
+
+
+@pytest.mark.parametrize("render", GCP_SERVER_RENDERS)
+def test_gcp_server_volumes_use_a_disk_g2_attaches(render):
+    claims = pvcs(f"charts/{render}.yaml")
+    assert "ray-serve-llm-models" in claims
+    for name, pvc in claims.items():
+        assert pvc["spec"].get("storageClassName") == GCP_DISK_CLASS, name
+
+
+def test_gcp_compile_cache_volume_uses_the_same_class():
+    claims = pvcs("charts/ray-serve-llm-GCP-cache-node.yaml")
+    assert set(claims) == {"ray-serve-llm-models", "ray-serve-llm-compile-cache"}
+    assert claims["ray-serve-llm-compile-cache"]["spec"]["storageClassName"] == GCP_DISK_CLASS
+
+
+@pytest.mark.parametrize("platform", ["AWS", "Azure"])
+def test_other_clouds_keep_the_default_class(platform):
+    for name, pvc in pvcs(f"charts/ray-serve-llm-{platform}.yaml").items():
+        assert "storageClassName" not in pvc["spec"], name
+
+
+@pytest.mark.parametrize("case, platform", [("spoke-gcp", "GCP"), ("spoke-aws", "AWS"), ("spoke-azure", "Azure")])
+def test_server_app_loads_the_platform_file(case, platform):
+    # The spoke's Argo CD gives the server app this cluster's /overrides/values-<platform>.yaml
+    # (a missing file is skipped: ignoreMissingValueFiles). Only the Google Cloud one sets the
+    # server's volumes; values-AWS.yaml is upstream's, all comments.
+    app = by_kind(docs(f"clustergroup/{case}.yaml"), "Application")["ray-serve-llm"]
+    helm = app["spec"]["source"]["helm"]
+    assert f"/overrides/values-{platform}.yaml" in helm["valueFiles"]
+    assert helm["ignoreMissingValueFiles"] is True
+    path = REPO / "overrides" / f"values-{platform}.yaml"
+    sets = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
+    assert ("modelStorage" in sets) == (platform == "GCP")
+
+
+def test_gcp_file_sets_only_server_volumes():
+    # Every app on a Google Cloud cluster loads the file, the hub's included, and on the hub
+    # the operator gives it to the clustergroup chart too: it must not change the hub.
+    assert values("overrides/values-GCP.yaml") == {
+        "modelStorage": {"storageClassName": GCP_DISK_CLASS},
+        "compileCache": {"storageClassName": GCP_DISK_CLASS},
+    }
+
+
+def test_gcp_hub_renders_like_the_aws_hub():
+    assert kinds_names(docs("clustergroup/hub-gcp.yaml")) == kinds_names(docs("clustergroup/hub.yaml"))
+    assert "overrides/values-GCP.yaml" in (RENDER / "clustergroup" / "hub-gcp.valuefiles").read_text().split()
+
+
 def test_build_source_is_in_this_repo():
     # The spoke builds from global.repoURL, which is this repo: the build folder must be here.
     assert (REPO / "inference-server" / "Containerfile").is_file()

@@ -9,6 +9,7 @@
 # Output, in ${RENDER_DIR:-.render} (relative to the repo root):
 #   clustergroup/<case>.yaml        the clustergroup chart (the app of apps) for:
 #                                     hub          the hub, on AWS
+#                                     hub-gcp      the hub, on Google Cloud
 #                                     spoke-aws    a group-one spoke on AWS
 #                                     spoke-gcp    a group-one spoke on Google Cloud
 #                                     spoke-azure  a group-one spoke on Azure
@@ -18,6 +19,9 @@
 #   acm/hub.yaml                    the acm chart as the hub renders it (spoke policies)
 #   charts/<chart>-<platform>.yaml  each spoke chart (ray-serve-llm, nfd-config,
 #                                   nvidia-gpu-config) as Argo CD renders it on a spoke
+#   charts/ray-serve-llm-GCP-cache-node.yaml
+#                                   the server chart on Google Cloud with compileCache.mode
+#                                   node, which adds the compile-cache volume
 # and the same pattern installed from a private repository (TOKEN_SECRET, an SSH key;
 # README, "Installing from a private fork"):
 #   install/public.yaml, install/private.yaml
@@ -159,6 +163,7 @@ render_clustergroup() {
 }
 
 render_clustergroup hub hub AWS hub.example.com
+render_clustergroup hub-gcp hub GCP hub.example.com
 render_clustergroup spoke-aws group-one AWS spoke1.example.com
 render_clustergroup spoke-gcp group-one GCP spoke2.example.com
 render_clustergroup spoke-azure group-one Azure spoke3.example.com
@@ -183,7 +188,9 @@ render_acm hub
 # variants/hub/, where the hub's acm chart reads it), the sharedValueFiles that exist, and
 # the app's overrides from variants/hub/values-group-one.yaml as parameters, which Argo CD
 # passes with --set (typed, so "false" is a boolean) unless forceString is set.
-# Arguments: platform, a suffix for the output names, then chart:namespace entries.
+# Arguments: platform, a suffix for the output names, then chart:namespace entries. Extra
+# helm arguments for every chart go in the array CHART_SETS (empty by default).
+CHART_SETS=()
 render_spoke_charts() {
   local platform="$1" suffix="$2" entry chart ns f k v
   shift 2
@@ -200,9 +207,10 @@ render_spoke_charts() {
       [[ -n "${k}" ]] && OVR+=(--set "${k}=${v}")
     done < <(yq -r ".clusterGroup.applications.\"${chart}\".overrides // [] | .[] | [.name, .value] | @tsv" \
       variants/hub/values-group-one.yaml)
-    helm lint --strict "charts/all/${chart}" --namespace "${ns}" "${FARGS[@]}" "${SETS[@]}" "${OVR[@]}" >/dev/null
+    helm lint --strict "charts/all/${chart}" --namespace "${ns}" "${FARGS[@]}" "${SETS[@]}" "${OVR[@]}" \
+      "${CHART_SETS[@]}" >/dev/null
     helm template "${chart}" "charts/all/${chart}" --namespace "${ns}" "${FARGS[@]}" "${SETS[@]}" "${OVR[@]}" \
-      > "${RENDER_DIR}/charts/${chart}-${platform}${suffix}.yaml"
+      "${CHART_SETS[@]}" > "${RENDER_DIR}/charts/${chart}-${platform}${suffix}.yaml"
   done
   echo "rendered charts/*-${platform}${suffix}.yaml with: ${FARGS[*]}"
 }
@@ -210,6 +218,11 @@ for platform in AWS GCP Azure; do
   render_spoke_charts "${platform}" "" \
     ray-serve-llm:vllm-inference nfd-config:openshift-nfd nvidia-gpu-config:nvidia-gpu-operator
 done
+# The compile caches on a volume too, to check that volume's disk class on Google Cloud
+# (overrides/values-GCP.yaml).
+CHART_SETS=(--set compileCache.mode=node)
+render_spoke_charts GCP -cache-node ray-serve-llm:vllm-inference
+CHART_SETS=()
 
 # ---- the same pattern from a private repository ---------------------------------------------
 # The pattern-install chart as `make install` renders it (rhvp.cluster_utils install_settings:

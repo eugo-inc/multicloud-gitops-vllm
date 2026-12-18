@@ -153,7 +153,9 @@ gpu:
 # PVC for the Hugging Face cache (model weights), kept across pod restarts.
 modelStorage:
   size: 50Gi
-  # Empty uses the cluster's default StorageClass.
+  # Empty uses the cluster's default StorageClass. On Google Cloud,
+  # overrides/values-GCP.yaml sets ssd-csi: the GPU worker cannot attach the
+  # default class's pd-standard disk.
   storageClassName: ""
   # ReadWriteOnce or ReadWriteMany. Server pods on more than one node
   # (global.scaleOut.mode: keda) need ReadWriteMany.
@@ -173,7 +175,8 @@ modelStorage:
 compileCache:
   mode: none
   size: 20Gi
-  # Empty uses the cluster's default StorageClass.
+  # Empty uses the cluster's default StorageClass. On Google Cloud,
+  # overrides/values-GCP.yaml sets ssd-csi, as for modelStorage.
   storageClassName: ""
 
 # Across pods: OpenShift's Custom Metrics Autoscaler (KEDA) adds and removes

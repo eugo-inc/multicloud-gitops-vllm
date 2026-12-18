@@ -68,6 +68,8 @@ run the server. Added or changed:
   `ansible/create-gpu-machineset.yaml`: the same for Google Cloud and Azure spokes. The framework's job writes AWS
   MachineSets only, so this playbook copies the spoke's first worker MachineSet and applies a GPU version of it, with
   the GPU taint and label. The machine type per cloud is in `ansible/vars/gpu-machineset.yaml`.
+- `overrides/values-GCP.yaml`: on Google Cloud, the server's volumes use the StorageClass `ssd-csi` instead of the
+  cluster's default (see [Prerequisites](#prerequisites)).
 - `scripts/render-charts.sh`, `tests/run-offline.sh`, `tests/test_spoke.py` and `tests/ansible/`: the offline checks
   ([Local checks](#local-checks)).
 
@@ -78,7 +80,10 @@ run the server. Added or changed:
 - **One or more spoke clusters:** OpenShift 4.18 or newer that the hub can import, each with:
   - the internal image registry set to `Managed`, and the `Build` and `ImageRegistry` capabilities enabled, since each
     spoke builds the server image;
-  - a StorageClass that provisions volumes dynamically, for the model cache;
+  - a StorageClass that provisions volumes dynamically, for the model cache. On Google Cloud the server uses
+    `ssd-csi` (pd-ssd), which OpenShift creates there, set in `overrides/values-GCP.yaml`: Google Cloud does not
+    attach the default class's pd-standard disks to the `g2-standard-8` GPU worker. On a Google Cloud Dedicated
+    region, where OpenShift creates only `hyperdisk-balanced`, set a class of your own in that file;
   - an untainted x86_64 worker for the image build, since a BuildConfig cannot tolerate the GPU taint;
   - for the GPU machine job: an installer-provisioned cluster on Google Cloud, Azure or AWS. On AWS, a cluster
     installed into existing subnets is not supported by the framework's job; use `gpuMachineSet: none` there.
@@ -175,6 +180,19 @@ oc get builds -n vllm-inference                                   # ray-serve-ll
 If the first build failed because the key had not arrived yet, start another:
 `oc start-build ray-serve-llm -n vllm-inference --follow`.
 
+What to expect, and what to know, with a private fork:
+
+- After you import a spoke, the hub's ACM policy `private-group-one-policy` shows **NonCompliant**, and on the hub
+  the `acm` app, and with it the pattern's root app, show **Degraded**. This is expected. The framework's policy
+  copies the Secret into Argo CD's namespace on the spoke, which works, and also into namespace
+  `multicloud-gitops-vllm-group-one`, which this pattern does not create (`global.singleArgoCD: true`). The first
+  check above (`vp-private-repo-credentials` on the spoke) tells you the copy that matters arrived.
+- The key is in Vault under the `global` prefix, so that every spoke can read it. Anyone who can create an
+  ExternalSecret against the `vault-backend` ClusterSecretStore, on the hub or on any spoke, can read it. The key is
+  read-only; remove it from your fork's deploy keys when you no longer need it.
+- If the GPU machine does not appear on a spoke, read the log of the `git-init` container of the newest imperative
+  job (namespace `imperative`). The framework's clone there does not fail the job when it fails.
+
 ## Use the API
 
 The server has no authentication, so no Route is created by default. From a workstation logged in to a spoke:
@@ -217,8 +235,8 @@ docker or podman and access to charts.validatedpatterns.io):
   server's chart;
 - checks those renders (`tests/test_spoke.py`): the hub runs no GPU and no server, the policies target
   `clusterGroup=group-one`, each cloud gets its own GPU machine job, the server reads the token under `global` and
-  builds from this repository; for a private fork, that each of the four clones above gets the key, and that the
-  secrets template and the server chart name the same Vault secret;
+  builds from this repository, and on Google Cloud its volumes use `ssd-csi`; for a private fork, that each of the
+  four clones above gets the key, and that the secrets template and the server chart name the same Vault secret;
 - syntax-checks the GPU playbook and tests its Google Cloud and Azure MachineSet templates against sample
   MachineSets (`tests/ansible/`).
 

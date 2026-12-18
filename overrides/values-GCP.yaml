@@ -1,0 +1,27 @@
+# Loaded only on clusters that run on Google Cloud: clusterGroup.sharedValueFiles names
+# /overrides/values-{{ $.Values.global.clusterPlatform }}.yaml, in variants/hub/values-group-one.yaml
+# and in variants/hub/values-hub.yaml. Argo CD gives it to every app of the cluster group,
+# and only the server chart (charts/all/ray-serve-llm) reads the keys below. On the hub the
+# operator also gives it to the clustergroup chart itself, so keep clusterGroup keys out of
+# this file.
+#
+# Why: OpenShift's default StorageClass on Google Cloud is standard-csi, a pd-standard disk
+# (openshift/gcp-pd-csi-driver-operator, assets/storageclass.yaml). Google Cloud does not
+# attach pd-standard to G2 machines, such as the spoke's g2-standard-8 GPU worker; G2 takes
+# pd-balanced, pd-ssd, hyperdisk-ml and hyperdisk-throughput
+# (https://cloud.google.com/compute/docs/accelerator-optimized-machines, "Supported disk
+# types for G2 instances"). The server pod runs only on that worker, so with the default
+# class its model volume would never attach and the pod would stay in ContainerCreating.
+# OpenShift also creates ssd-csi (pd-ssd) on Google Cloud, which G2 attaches. Both classes
+# bind on first use (WaitForFirstConsumer), so the disk is made in the GPU worker's zone.
+#
+# Not covered here:
+#   - Google Cloud Dedicated regions (u-...) get only hyperdisk-balanced, which G2 does not
+#     attach either: name a class of your own that G2 supports.
+#   - ReadWriteMany (modelStorage.accessMode ReadWriteMany, compileCache.mode shared) needs
+#     a class that offers it, such as Filestore; Persistent Disk does not.
+modelStorage:
+  storageClassName: ssd-csi
+# Used only while compileCache.mode is node or shared.
+compileCache:
+  storageClassName: ssd-csi
