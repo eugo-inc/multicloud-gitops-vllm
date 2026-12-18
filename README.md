@@ -57,7 +57,8 @@ run the server. Added or changed:
   `ray-serve-llm` app, and two more `sharedValueFiles` for the GPU machine and the GPU operators.
 - `values-global.yaml`: the pattern name and the server's settings (`gpuMachineSet`, `gpuOperators`, `model`,
   `scaleOut`).
-- `values-secret.yaml.template`: the `hfmodel` secret, under the `global` prefix so that every spoke can read it.
+- `values-secret.yaml.template`: the `hfmodel` secret, under the `global` prefix so that every spoke can read it,
+  and, commented out, the deploy key of a private fork ([Installing from a private fork](#installing-from-a-private-fork)).
 - `charts/all/ray-serve-llm`, `charts/all/nfd-config`, `charts/all/nvidia-gpu-config` and `inference-server/`:
   copied from [vllm-ray-inference-server](https://github.com/eugo-inc/vllm-ray-inference-server) at commit
   `9807772`. The server reads its token from `secret/data/global/hfmodel` here, and the rebuild-on-commit job of the
@@ -122,6 +123,58 @@ On each spoke, the server is ready when the pod in `vllm-inference` is Ready:
 oc get pods -n vllm-inference -l app.kubernetes.io/name=ray-serve-llm
 ```
 
+## Installing from a private fork
+
+A private fork needs one read-only SSH deploy key. Four things clone it, and the install hands the key to each:
+
+| What clones the fork | Where | How it gets the key |
+| --- | --- | --- |
+| The patterns operator and Argo CD | hub | `make install` with `TOKEN_SECRET` creates Secret `private-repo` first, and the operator copies it into Argo CD's namespace as `vp-private-repo-credentials` |
+| Argo CD | each spoke | the hub's ACM policies copy `vp-private-repo-credentials` to every `group-one` spoke |
+| The imperative job (GPU machine) | hub and spokes | it reads `vp-private-repo-credentials` from Argo CD's namespace |
+| The server image build | each spoke | the server chart makes Secret `private-repo-ssh` from Vault (`secret/data/global/private-repo-key`) |
+
+Steps:
+
+1. Make a key without a passphrase, and add its public half to your fork as a deploy key. Deploy keys are read-only
+   unless you allow writes. Then save GitHub's host keys:
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C multicloud-gitops-vllm-deploy -f ~/.ssh/multicloud-gitops-vllm-deploy-key
+   gh repo deploy-key add ~/.ssh/multicloud-gitops-vllm-deploy-key.pub --title multicloud-gitops-vllm-deploy \
+     -R <your-org>/multicloud-gitops-vllm
+   gh api meta --jq '.ssh_keys[] | "github.com " + .' > ~/.ssh/github-known-hosts
+   ```
+2. Copy `values-secret.yaml.template` to
+   `~/.config/validated-patterns/values-secret-multicloud-gitops-vllm.yaml`, and uncomment `bootstrap_secrets` and the
+   `private-repo-key` secret in the copy. Set `url` to your fork's SSH URL, `git@github.com:<your-org>/multicloud-gitops-vllm.git`.
+3. Point your clone's remote at that same URL, so that the install sends the clusters the SSH URL:
+   ```sh
+   git remote set-url origin git@github.com:<your-org>/multicloud-gitops-vllm.git
+   ```
+4. Install with the Secret's name and namespace:
+   ```sh
+   ./pattern.sh make TOKEN_SECRET=private-repo TOKEN_NAMESPACE=openshift-operators install
+   ```
+   The install first checks that your branch exists on the remote, from inside the utility container. If that
+   container has no SSH access to GitHub, add `DISABLE_VALIDATE_ORIGIN=true` after running the same check yourself:
+   `git ls-remote --exit-code --heads origin <branch>`.
+
+Nothing in the repository changes: a private install sets `global.privateRepo` to true, which turns on the ACM
+policies and the server chart's build key. A fork reached over HTTPS with a token works for Argo CD and the imperative
+job, but the build key above is SSH only: set `build.sourceSecret` to a `kubernetes.io/basic-auth` Secret of yours
+in `vllm-inference` on each spoke instead (see the comment in `variants/hub/values-group-one.yaml`).
+
+On a spoke, check that the key arrived and that the first build cloned the fork:
+
+```sh
+oc get secret vp-private-repo-credentials -n <argo-namespace>   # vp-gitops, or openshift-gitops on older operators
+oc get externalsecret private-repo-ssh -n vllm-inference          # SecretSynced
+oc get builds -n vllm-inference                                   # ray-serve-llm-1 Running or Complete
+```
+
+If the first build failed because the key had not arrived yet, start another:
+`oc start-build ray-serve-llm -n vllm-inference --follow`.
+
 ## Use the API
 
 The server has no authentication, so no Route is created by default. From a workstation logged in to a spoke:
@@ -159,10 +212,13 @@ uninstalling the pattern does not delete the MachineSet.
 docker or podman and access to charts.validatedpatterns.io):
 
 - renders the hub and a `group-one` spoke on Google Cloud, Azure and AWS, with the GPU machine off, and with the
-  cluster's own GPU operators, plus the hub's ACM policies and the server's charts on a spoke;
+  cluster's own GPU operators, plus the hub's ACM policies and the server's charts on a spoke; then the install from a
+  private fork: the Pattern object `make install` creates, the hub, a Google Cloud spoke, the ACM policies and the
+  server's chart;
 - checks those renders (`tests/test_spoke.py`): the hub runs no GPU and no server, the policies target
   `clusterGroup=group-one`, each cloud gets its own GPU machine job, the server reads the token under `global` and
-  builds from this repository;
+  builds from this repository; for a private fork, that each of the four clones above gets the key, and that the
+  secrets template and the server chart name the same Vault secret;
 - syntax-checks the GPU playbook and tests its Google Cloud and Azure MachineSet templates against sample
   MachineSets (`tests/ansible/`).
 

@@ -23,7 +23,7 @@ spec:
       uri: {{ required "global.repoURL is required" .Values.global.repoURL | quote }}
       ref: {{ required "global.targetRevision is required" .Values.global.targetRevision | quote }}
     contextDir: {{ .Values.build.contextDir | quote }}
-    {{- with .Values.build.sourceSecret }}
+    {{- with include "ray-serve-llm.sourceSecret" . }}
     sourceSecret:
       name: {{ . | quote }}
     {{- end }}

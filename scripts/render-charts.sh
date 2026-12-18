@@ -18,6 +18,15 @@
 #   acm/hub.yaml                    the acm chart as the hub renders it (spoke policies)
 #   charts/<chart>-<platform>.yaml  each spoke chart (ray-serve-llm, nfd-config,
 #                                   nvidia-gpu-config) as Argo CD renders it on a spoke
+# and the same pattern installed from a private repository (TOKEN_SECRET, an SSH key;
+# README, "Installing from a private fork"):
+#   install/public.yaml, install/private.yaml
+#                                   the pattern-install chart as `make install` renders
+#                                   it, without and with TOKEN_SECRET (the Pattern object)
+#   clustergroup/hub-private.yaml, clustergroup/spoke-gcp-private.yaml
+#   acm/hub-private.yaml            the spoke policies that copy the repository Secret
+#   charts/ray-serve-llm-GCP-private.yaml
+#                                   the server chart with the build's SSH key from Vault
 #
 # Any helm error fails the script. tests/test_spoke.py checks the output.
 set -euo pipefail
@@ -28,6 +37,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UTILITY_IMAGE="${UTILITY_IMAGE:-quay.io/validatedpatterns/utility-container@sha256:556083f92b08642868ca64ade6cf9553295bd394f7a54d5e10ca12d143907214}"
 CLUSTERGROUP_CHART_VERSION="${CLUSTERGROUP_CHART_VERSION:-0.9.58}"
 ACM_CHART_VERSION="${ACM_CHART_VERSION:-0.2.13}"
+# The chart `make install` renders (oci://quay.io/validatedpatterns/pattern-install, newest
+# at install time); pinned here so the renders do not change by themselves.
+PATTERN_INSTALL_CHART_VERSION="${PATTERN_INSTALL_CHART_VERSION:-0.0.20}"
 RENDER_DIR="${RENDER_DIR:-.render}"
 case "${RENDER_DIR}" in
   /*) ;;
@@ -50,6 +62,7 @@ if [[ "${RHVP_RENDER_INSIDE:-}" != "1" ]]; then
     -e RENDER_DIR="${RENDER_DIR}" \
     -e CLUSTERGROUP_CHART_VERSION="${CLUSTERGROUP_CHART_VERSION}" \
     -e ACM_CHART_VERSION="${ACM_CHART_VERSION}" \
+    -e PATTERN_INSTALL_CHART_VERSION="${PATTERN_INSTALL_CHART_VERSION}" \
     -v "${REPO_ROOT}:${REPO_ROOT}" \
     -v "${RENDER_DIR}:${RENDER_DIR}" \
     -w "${REPO_ROOT}" \
@@ -59,11 +72,26 @@ fi
 
 cd "${REPO_ROOT}"
 PATTERN="$(yq -r '.global.pattern' values-global.yaml)"
-REPO_URL="https://github.com/example/${PATTERN}.git"
-rm -rf "${RENDER_DIR:?}/clustergroup" "${RENDER_DIR:?}/charts" "${RENDER_DIR:?}/acm"
-mkdir -p "${RENDER_DIR}/clustergroup" "${RENDER_DIR}/charts" "${RENDER_DIR}/acm"
+rm -rf "${RENDER_DIR:?}/clustergroup" "${RENDER_DIR:?}/charts" "${RENDER_DIR:?}/acm" "${RENDER_DIR:?}/install"
+mkdir -p "${RENDER_DIR}/clustergroup" "${RENDER_DIR}/charts" "${RENDER_DIR}/acm" "${RENDER_DIR}/install"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
+
+# public: the repository URL as `make install` sends it without TOKEN_SECRET (HTTPS).
+# private: installed with TOKEN_SECRET, which keeps the SSH form of the git remote; the
+# operator then sets global.privateRepo to true on the hub, and the ACM policies pass it
+# to the spokes. TOKEN_SECRET and TOKEN_NAMESPACE as in values-secret.yaml.template.
+# Sets REPO_URL and PRIVATE_REPO.
+TOKEN_SECRET=private-repo
+TOKEN_NAMESPACE=openshift-operators
+repo_mode() {
+  case "$1" in
+    public) REPO_URL="https://github.com/example/${PATTERN}.git" PRIVATE_REPO=false ;;
+    private) REPO_URL="git@github.com:example/${PATTERN}.git" PRIVATE_REPO=true ;;
+    *) echo "repo_mode: public or private, not $1" >&2; return 2 ;;
+  esac
+}
+repo_mode public
 
 # Values the operator (hub) or the ACM policy (spokes, acm chart _helpers.tpl,
 # acm.app.policies.helmparameters) passes to the clustergroup chart and, through it, to
@@ -87,7 +115,9 @@ operator_sets() {
     --set-string "global.multiSourceSupport=true"
     --set "global.multiSourceRepoUrl=https://charts.validatedpatterns.io"
     --set "global.multiSourceTargetRevision=${CLUSTERGROUP_CHART_VERSION}"
-    --set-string "global.privateRepo=false"
+    # Typed, as Argo CD passes parameters: the string "false" would count as true in the
+    # acm chart's {{ if $.Values.global.privateRepo }}.
+    --set "global.privateRepo=${PRIVATE_REPO}"
   )
 }
 
@@ -137,11 +167,15 @@ render_clustergroup spoke-reuse group-one AWS spoke1.example.com --set global.gp
 
 # The acm chart as the hub's Argo CD renders it: the policies that put the clustergroup
 # chart on every cluster labeled clusterGroup=group-one.
-operator_sets AWS hub.example.com
-helm template acm acm --repo https://charts.validatedpatterns.io --version "${ACM_CHART_VERSION}" \
-  --namespace open-cluster-management -f values-global.yaml -f variants/hub/values-hub.yaml \
-  "${SETS[@]}" > "${RENDER_DIR}/acm/hub.yaml"
-echo "rendered acm/hub.yaml"
+render_acm() {
+  local name="$1"
+  operator_sets AWS hub.example.com
+  helm template acm acm --repo https://charts.validatedpatterns.io --version "${ACM_CHART_VERSION}" \
+    --namespace open-cluster-management -f values-global.yaml -f variants/hub/values-hub.yaml \
+    "${SETS[@]}" > "${RENDER_DIR}/acm/${name}.yaml"
+  echo "rendered acm/${name}.yaml"
+}
+render_acm hub
 
 # The spoke charts, as Argo CD renders each app on a group-one spoke. The clustergroup chart
 # gives each app values-global.yaml, files under variants/<its own group name>/ (here
@@ -149,14 +183,17 @@ echo "rendered acm/hub.yaml"
 # variants/hub/, where the hub's acm chart reads it), the sharedValueFiles that exist, and
 # the app's overrides from variants/hub/values-group-one.yaml as parameters, which Argo CD
 # passes with --set (typed, so "false" is a boolean) unless forceString is set.
-for platform in AWS GCP Azure; do
+# Arguments: platform, a suffix for the output names, then chart:namespace entries.
+render_spoke_charts() {
+  local platform="$1" suffix="$2" entry chart ns f k v
+  shift 2
   value_files group-one "${platform}" spoke.example.com
   operator_sets "${platform}" spoke.example.com
   FARGS=()
   for f in "${FILES[@]}"; do
     [[ "${f}" == variants/* ]] || FARGS+=(-f "${f}")
   done
-  for entry in ray-serve-llm:vllm-inference nfd-config:openshift-nfd nvidia-gpu-config:nvidia-gpu-operator; do
+  for entry in "$@"; do
     chart="${entry%%:*}" ns="${entry#*:}"
     OVR=()
     while IFS=$'\t' read -r k v; do
@@ -165,9 +202,35 @@ for platform in AWS GCP Azure; do
       variants/hub/values-group-one.yaml)
     helm lint --strict "charts/all/${chart}" --namespace "${ns}" "${FARGS[@]}" "${SETS[@]}" "${OVR[@]}" >/dev/null
     helm template "${chart}" "charts/all/${chart}" --namespace "${ns}" "${FARGS[@]}" "${SETS[@]}" "${OVR[@]}" \
-      > "${RENDER_DIR}/charts/${chart}-${platform}.yaml"
+      > "${RENDER_DIR}/charts/${chart}-${platform}${suffix}.yaml"
   done
-  echo "rendered charts/*-${platform}.yaml with: ${FARGS[*]}"
+  echo "rendered charts/*-${platform}${suffix}.yaml with: ${FARGS[*]}"
+}
+for platform in AWS GCP Azure; do
+  render_spoke_charts "${platform}" "" \
+    ray-serve-llm:vllm-inference nfd-config:openshift-nfd nvidia-gpu-config:nvidia-gpu-operator
 done
+
+# ---- the same pattern from a private repository ---------------------------------------------
+# The pattern-install chart as `make install` renders it (rhvp.cluster_utils install_settings:
+# -f values-global.yaml, the remote URL and branch, and with TOKEN_SECRET the Secret's name
+# and namespace), which makes the Pattern object the operator reads.
+helm pull oci://quay.io/validatedpatterns/pattern-install --version "${PATTERN_INSTALL_CHART_VERSION}" \
+  --untar --untardir "${WORK}" >/dev/null
+render_install() {
+  local name="$1"
+  shift
+  helm template "${PATTERN}" "${WORK}/pattern-install" -f values-global.yaml \
+    --set "main.git.repoURL=${REPO_URL}" --set main.git.revision=main "$@" > "${RENDER_DIR}/install/${name}.yaml"
+  echo "rendered install/${name}.yaml"
+}
+render_install public
+repo_mode private
+render_install private --set "main.tokenSecret=${TOKEN_SECRET}" --set "main.tokenSecretNamespace=${TOKEN_NAMESPACE}"
+render_clustergroup hub-private hub AWS hub.example.com
+render_clustergroup spoke-gcp-private group-one GCP spoke2.example.com
+render_acm hub-private
+render_spoke_charts GCP -private ray-serve-llm:vllm-inference
+repo_mode public
 
 echo "render-charts.sh: OK, output in ${RENDER_DIR}"

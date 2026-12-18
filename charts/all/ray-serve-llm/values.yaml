@@ -30,7 +30,26 @@ build:
   contextDir: inference-server
   dockerfilePath: Containerfile
   # Name of a Secret in vllm-inference with git credentials, for a private fork.
+  # When set, it is used as is and privateRepo below makes no Secret.
   sourceSecret: ""
+  # A private repository: while global.privateRepo is true (the Validated Patterns
+  # operator sets it when the pattern is installed with TOKEN_SECRET), the chart
+  # makes the build's git credentials itself, as Secret secretName of type
+  # kubernetes.io/ssh-auth, from Vault (`make load-secrets`, secret
+  # private-repo-key in values-secret.yaml.template). This needs the SSH form of
+  # the repository URL (git@github.com:<org>/<repo>.git). For a repository
+  # reached over HTTPS with a token, set sourceSecret to a
+  # kubernetes.io/basic-auth Secret of your own instead. Nothing here is rendered
+  # while global.privateRepo is false or the image is not built in the cluster.
+  privateRepo:
+    secretName: private-repo-ssh
+    # Vault path, under the global prefix that every cluster can read.
+    key: secret/data/global/private-repo-key
+    privateKeyProperty: sshPrivateKey
+    # The git host's public keys, in known_hosts format; with them the build
+    # checks the host's key. Empty: the build accepts any host key.
+    knownHostsProperty: sshKnownHosts
+    refreshInterval: 2m0s
   # The build unpacks a CUDA devel base image and installs several GB of wheels.
   resources:
     requests:

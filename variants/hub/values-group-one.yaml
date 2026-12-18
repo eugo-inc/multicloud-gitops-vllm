@@ -55,6 +55,13 @@ clusterGroup:
         # BuildConfig run (oc start-build ray-serve-llm -n vllm-inference).
         - name: rebuildOnCommit.enabled
           value: "false"
+        # A private fork installed with TOKEN_SECRET and an SSH key needs no
+        # override: the chart then builds with the key from Vault
+        # (build.privateRepo in charts/all/ray-serve-llm/values.yaml). A fork
+        # reached over HTTPS with a token instead needs a kubernetes.io/basic-auth
+        # Secret of yours in vllm-inference on each spoke, named here:
+        # - name: build.sourceSecret
+        #   value: <secret name>
       # The image trigger rewrites the server container's image to the digest
       # of each finished build, so Argo CD must not compare or reset it.
       ignoreDifferences:
