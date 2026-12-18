@@ -276,21 +276,26 @@ docker or podman and access to charts.validatedpatterns.io):
 
 ## Where this has run
 
-One live run, on December 18, 2026, from commit `e26053f` of this repository, installed as a private fork with one
-read-only deploy key (see [Installing from a private fork](#installing-from-a-private-fork)). It was a works check:
-does the hub put a working server on each GPU spoke with no hand steps? It was not a speed test.
+Two live runs, both on December 18, 2026, each installed as a private fork with one read-only deploy key (see
+[Installing from a private fork](#installing-from-a-private-fork)). They were works checks: does the hub put a working
+server on each GPU spoke with no hand steps? They were not speed tests.
 
-One hub on Google Cloud managed two GPU spokes, one on Google Cloud and one on AWS, one after the other:
+- Run 1, from commit `e26053f`: one hub on Google Cloud managed two GPU spokes, one on Google Cloud and one on AWS,
+  one after the other.
+- Run 2, from commit `f0bbbf2` plus one changed line on a temporary branch (`spot: true` under `Azure` in
+  `ansible/vars/gpu-machineset.yaml`, see [Prerequisites](#prerequisites)): a new hub on Google Cloud, the same size
+  as in run 1, managed one GPU spoke on Azure. The Azure subscription had no T4 family quota, so the GPU machine ran
+  as a Spot VM.
 
-| | Hub | Google Cloud spoke | AWS spoke |
-|---|---|---|---|
-| Region | Google Cloud `us-central1` | Google Cloud `us-central1` | AWS `us-east-1` |
-| OpenShift | 4.22.25 | 4.22.25 | 4.22.18 |
-| Nodes | 3 x `n2-standard-16` (compact) | 3 x `n2-standard-8` (compact) | 3 x `m5.2xlarge` (compact) |
-| GPU worker (added by the pattern) | none | 1 x `g2-standard-8`, NVIDIA L4, `us-central1-a` | 1 x `g6.2xlarge`, NVIDIA L4, `us-east-1a` |
-| Model volume | none | 50 GiB on `ssd-csi` | 50 GiB on `gp3-csi` |
+| | Hub (one per run) | Google Cloud spoke | AWS spoke | Azure spoke |
+|---|---|---|---|---|
+| Region | Google Cloud `us-central1` | Google Cloud `us-central1` | AWS `us-east-1` | Azure `eastus` |
+| OpenShift | 4.22.25 | 4.22.25 | 4.22.18 | 4.22.25 |
+| Nodes | 3 x `n2-standard-16` (compact) | 3 x `n2-standard-8` (compact) | 3 x `m5.2xlarge` (compact) | 3 x `Standard_D8s_v4` (compact) |
+| GPU worker (added by the pattern) | none | 1 x `g2-standard-8`, NVIDIA L4, `us-central1-a` | 1 x `g6.2xlarge`, NVIDIA L4, `us-east-1a` | 1 x `Standard_NC8as_T4_v3`, NVIDIA T4, Spot VM, `eastus` zone 1 |
+| Model volume | none | 50 GiB on `ssd-csi` | 50 GiB on `gp3-csi` | 50 GiB on `managed-csi` |
 
-Versions the clusters installed: ACM 2.16.7 on the hub; on each spoke OpenShift GitOps 1.22.7, Node Feature
+Versions the clusters installed: ACM 2.16.7 on both hubs; on each spoke OpenShift GitOps 1.22.7, Node Feature
 Discovery 4.22.0, the NVIDIA GPU Operator 26.7.3 (driver 595.91.07) and External Secrets 1.3.0.
 
 On each spoke, all of the following was checked. No setup step was done by hand on the spoke:
@@ -300,7 +305,9 @@ On each spoke, all of the following was checked. No setup step was done by hand 
   apps were Synced and Healthy. The 5 `group-one` policies were Compliant, and `private-group-one-policy` was
   NonCompliant, as expected with a private fork (see above).
 - Node Feature Discovery and the NVIDIA GPU Operator installed. The imperative job added the cloud's GPU MachineSet
-  in the first zone; neither cloud was out of L4 capacity. The node came up with `nvidia.com/gpu: 1`.
+  in the first zone; no cloud was out of GPU capacity. The node came up with `nvidia.com/gpu: 1`.
+- On Azure, the GPU MachineSet asked for a Spot VM, and Azure's own record of the VM showed priority Spot, eviction
+  policy Delete and the regular price as its price limit. Azure did not evict it during the checks.
 - The spoke built the server image from this repository, the model volume was Bound, and the server pod turned
   Ready on the GPU node.
 - `GET /v1/models` listed `qwen2.5-0.5b-instruct`, and one chat completion returned a correct one-sentence answer.
@@ -308,27 +315,28 @@ On each spoke, all of the following was checked. No setup step was done by hand 
 
 Timings (minutes, from the clusters' own timestamps):
 
-| Step | Google Cloud spoke | AWS spoke |
-|---|---|---|
-| Create the spoke cluster (`openshift-install`) | 40 | 40 |
-| Join the hub | 0.2 | 0.2 |
-| Join to the GPU operators installed | 5 | 3 |
-| GPU MachineSet created to GPU usable | 10 | 6.5 |
-| Join to the spoke reading the hub's Vault | about 15 | about 8 |
-| Server image build, including the wait for its key | 23 | 25 |
-| Server pod created to Ready (image pull, model download, vLLM start) | 7 | 6 |
-| Join to the server answering | 35 | 35 |
+| Step | Google Cloud spoke | AWS spoke | Azure spoke |
+|---|---|---|---|
+| Create the spoke cluster (`openshift-install`) | 40 | 40 | 37 |
+| Join the hub | 0.2 | 0.2 | 0.3 |
+| Join to the GPU operators installed | 5 | 3 | 4 |
+| GPU MachineSet created to GPU usable | 10 | 6.5 | 8 |
+| Join to the spoke reading the hub's Vault | about 15 | about 8 | about 11 |
+| Server image build, including the wait for its key | 23 | 25 | 19.5 |
+| Server pod created to Ready (image pull, model download, vLLM start) | 7 | 6 | 5 |
+| Join to the server answering | 35 | 35 | 31 |
 
-The hub took 42 minutes to create and 14 minutes for `make install`. A new spoke cannot read the hub's Vault until
-the hub's Vault job, which runs every 5 minutes, registers it, and External Secrets then retries with a growing
-delay. So the server build waits for its key and starts late. It recovered on its own both times; no restart was
-needed.
+The hubs took 42 and 37 minutes to create and 14 and 12 minutes for `make install`. A new spoke cannot read the
+hub's Vault until the hub's Vault job, which runs every 5 minutes, registers it, and External Secrets then retries
+with a growing delay. So the server build waits for its key and starts late. It recovered on its own on all three
+spokes; no restart was needed.
 
 Not checked yet:
 
-- Both spokes attached at the same time. The Google Cloud spoke was removed before the AWS spoke joined.
-- Azure. No GPU quota yet, so neither the T4 machine nor the Azure GPU job has run.
-- A hub on AWS or Azure, a GPU other than the L4, and more than one GPU per spoke.
+- More than one spoke attached to a hub at the same time. Each hub had one spoke at a time.
+- On Azure, the regular (not Spot) GPU machine, which is the default, and a Spot eviction with the replacement
+  machine that follows it.
+- A hub on AWS or Azure, a GPU other than the L4 and the T4, and more than one GPU per spoke.
 - The install from a public repository (`make install` without a deploy key). Only the private-fork path ran.
 - Speed, load, long runs, upgrades, and models other than `qwen2.5-0.5b-instruct`.
 
