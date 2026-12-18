@@ -6,17 +6,30 @@ gpu_replicas: 1
 gpu_disk_size_gb: 128
 
 # Per platform (the Infrastructure resource's status.platformStatus.type).
+#
+# zones: where the GPU machine goes. Empty (the default): the zone of the first worker
+# MachineSet the cluster lists (the API lists them by name, so on an installer-provisioned
+# cluster usually zone a on Google Cloud and zone 1 on Azure). A list: the first zone in it
+# that has a worker MachineSet; the job fails, saying which zones the cluster has, when none
+# does. Use it when the first zone does not offer the machine type, for example
+# [europe-west4-b, europe-west4-c] on Google Cloud or ["2", "3"] on Azure. The list applies
+# to every spoke of that cloud, so it may name zones of several regions. It applies only
+# when the GPU MachineSet is created: to move one that already exists, delete it after the
+# change and the job creates the new one on its next run.
 gpu_platforms:
   GCP:
     # One NVIDIA L4 GPU, 8 vCPUs, 32 GB.
     machine_type: g2-standard-8
     # g2 machines need a balanced or SSD boot disk (not pd-standard).
     disk_type: pd-ssd
+    zones: []
     template: gpu-machineset-gcp.yaml.j2
   Azure:
     # One NVIDIA T4 GPU, 8 vCPUs, 56 GB. Azure offers no L4.
     machine_type: Standard_NC8as_T4_v3
     disk_type: Premium_LRS
+    # Zone numbers, as strings: "1", "2" or "3".
+    zones: []
     # true: ask for a Spot VM (providerSpec spotVMOptions: {}). Azure can evict it at any
     # time, and it counts against the region's Spot vCPU quota, one pool for every VM
     # family, instead of the T4 family quota. It applies only to machines created after

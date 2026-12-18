@@ -1,0 +1,87 @@
+---
+# The GPU MachineSet for one cluster, with no API call: included by
+# ansible/create-gpu-machineset.yaml and by its offline test
+# (tests/ansible/test-gpu-machineset.yaml), so the test runs this exact code.
+#
+# Inputs: rhvp_machinesets (k8s_info's result for the MachineSets in openshift-machine-api),
+# rhvp_infrastructure_name, rhvp_gpu (gpu_platforms.<platform> in vars/gpu-machineset.yaml),
+# rhvp_gpu_template_dir (the folder of the templates), and the other settings in
+# vars/gpu-machineset.yaml.
+# Outputs: rhvp_source_machineset (the MachineSet copied), rhvp_gpu_machineset (the GPU
+# MachineSet to apply) and rhvp_gpu_apply (false when it must not be applied).
+- name: Split the MachineSets into GPU ones and the ones to copy from
+  ansible.builtin.set_fact:
+    rhvp_gpu_existing: >-
+      {{ rhvp_machinesets.resources
+         | selectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
+         | list }}
+    rhvp_workers: >-
+      {{ rhvp_machinesets.resources
+         | rejectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
+         | list }}
+    rhvp_gpu_zones: "{{ rhvp_gpu.zones | default([]) | map('string') | list }}"
+
+- name: Stop if there is no MachineSet to copy
+  ansible.builtin.fail:
+    msg: >-
+      No MachineSet to copy: openshift-machine-api holds no MachineSet other than GPU ones
+      ({{ rhvp_gpu_existing | map(attribute='metadata.name') | join(', ') or 'none' }}). The job
+      copies a worker MachineSet of an installer-provisioned cluster; add one, or delete this
+      cloud's file (variants/hub/values-<cloud>-group-one.yaml) in your fork and bring your own
+      GPU worker.
+  when: rhvp_workers | length == 0
+
+- name: Note each MachineSet's zone
+  ansible.builtin.set_fact:
+    rhvp_worker_zones: >-
+      {{ rhvp_workers
+         | map(attribute='spec.template.spec.providerSpec.value.zone', default='')
+         | map('string') | list }}
+
+- name: Stop if none of the chosen zones has a MachineSet to copy
+  ansible.builtin.fail:
+    msg: >-
+      None of the zones in gpu_platforms.<platform>.zones ({{ rhvp_gpu_zones | join(', ') }}) has a
+      MachineSet to copy. The cluster's MachineSets are in: {{ rhvp_worker_zones | unique | join(', ') }}.
+  when: rhvp_gpu_zones | length > 0 and (rhvp_gpu_zones | select('in', rhvp_worker_zones) | list | length == 0)
+
+- name: Pick the MachineSet to copy
+  ansible.builtin.set_fact:
+    # The first one listed (the API lists them by name), or with zones set, the first one in
+    # the first of those zones that has one.
+    rhvp_source_machineset: >-
+      {{ rhvp_workers[rhvp_worker_zones.index(rhvp_gpu_zones | select('in', rhvp_worker_zones) | first)]
+         if rhvp_gpu_zones | length > 0 else rhvp_workers | first }}
+
+- name: Render the GPU MachineSet
+  ansible.builtin.set_fact:
+    rhvp_gpu_machineset: >-
+      {{ lookup('ansible.builtin.template', rhvp_gpu_template_dir ~ '/' ~ rhvp_gpu.template) | from_yaml }}
+
+- name: Compare it with the GPU MachineSets already there
+  ansible.builtin.set_fact:
+    rhvp_gpu_same: >-
+      {{ rhvp_gpu_existing | selectattr('metadata.name', 'equalto', rhvp_gpu_machineset.metadata.name) | list }}
+
+- name: Keep the replica count of the GPU MachineSet already there
+  # replicas is set only when the job creates the MachineSet: a count you set later (0 to
+  # pause the machine, or a MachineAutoscaler's) is kept.
+  ansible.builtin.set_fact:
+    rhvp_gpu_machineset: >-
+      {{ rhvp_gpu_machineset
+         | combine({'spec': {'replicas': rhvp_gpu_same[0].spec.replicas | default(gpu_replicas) | int}}, recursive=true) }}
+  when: rhvp_gpu_same | length > 0
+
+- name: Decide whether to apply it
+  ansible.builtin.set_fact:
+    # A GPU MachineSet with another name (another zone, or an older name) is left as it is, and
+    # no second one is made: delete it to have the job make this one.
+    rhvp_gpu_apply: "{{ rhvp_gpu_existing | length == 0 or rhvp_gpu_same | length > 0 }}"
+
+- name: Say why nothing is applied
+  ansible.builtin.debug:
+    msg: >-
+      GPU MachineSet {{ rhvp_gpu_existing | map(attribute='metadata.name') | join(', ') }} is already
+      there, so {{ rhvp_gpu_machineset.metadata.name }} is not created. To move the GPU machine, delete
+      that MachineSet; the job creates the new one on its next run.
+  when: not rhvp_gpu_apply | bool

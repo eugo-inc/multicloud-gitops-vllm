@@ -7,7 +7,9 @@
     provider field. Changed: name, replicas, VM size, OS disk (type and at least
     gpu_disk_size_gb), node taint and label. With rhvp_gpu.spot true, also spotVMOptions: {}
     (a Spot VM at up to the regular price; OpenShift docs, "Creating Spot VMs by using
-    compute machine sets"). Tested by tests/ansible/test-gpu-machineset.yaml. -#}
+    compute machine sets"); with it false, a spotVMOptions copied from a Spot source is
+    removed, so the GPU machine is a regular VM. Tested by
+    tests/ansible/test-gpu-machineset.yaml. -#}
 {%- set src = rhvp_source_machineset -%}
 {%- set provider = src.spec.template.spec.providerSpec.value -%}
 {%- set zone = provider.zone | default('') | string -%}
@@ -24,6 +26,8 @@
     }) -%}
 {%- if rhvp_gpu.spot | default(false) | bool -%}
 {%-   set new_provider = new_provider | combine({'spotVMOptions': {}}) -%}
+{%- else -%}
+{%-   set new_provider = new_provider | dict2items | rejectattr('key', 'equalto', 'spotVMOptions') | items2dict -%}
 {%- endif -%}
 apiVersion: machine.openshift.io/v1beta1
 kind: MachineSet

@@ -5,11 +5,18 @@
     Kept from the source: region, zone, project, network, subnetwork, image, service
     accounts, tags, user data and credentials secrets. Changed: name, replicas, machine
     type, maintenance policy (GPU machines cannot live-migrate), boot disk, node taint
-    and label. Tested by tests/ansible/test-gpu-machineset.yaml. -#}
+    and label. Removed: gpus, and preemptible and provisioningModel (a regular VM even
+    when the source is a Spot or preemptible one). The name ends in the zone's letter, as
+    the installer's worker MachineSets do (<infrastructure-name>-nvidia-gpu-a): with the
+    full zone, a long cluster name in a long region such as northamerica-northeast2 would
+    give a name over the 63 characters a label value allows. Tested by
+    tests/ansible/test-gpu-machineset.yaml. -#}
 {%- set src = rhvp_source_machineset -%}
 {%- set provider = src.spec.template.spec.providerSpec.value -%}
 {%- set zone = provider.zone -%}
-{%- set name = rhvp_infrastructure_name ~ '-' ~ gpu_machineset_suffix ~ '-' ~ zone -%}
+{%- set region_prefix = (provider.region | default('')) ~ '-' -%}
+{%- set zone_suffix = zone[region_prefix | length:] if (provider.region | default('') and zone.startswith(region_prefix)) else zone -%}
+{%- set name = rhvp_infrastructure_name ~ '-' ~ gpu_machineset_suffix ~ '-' ~ zone_suffix -%}
 {%- set disks = [] -%}
 {%- for d in provider.disks | default([]) -%}
 {%-   if loop.first -%}
@@ -24,7 +31,7 @@
       'restartPolicy': 'Always',
       'disks': disks,
     }) -%}
-{%- set new_provider = new_provider | dict2items | rejectattr('key', 'equalto', 'gpus') | items2dict -%}
+{%- set new_provider = new_provider | dict2items | rejectattr('key', 'in', ['gpus', 'preemptible', 'provisioningModel']) | items2dict -%}
 apiVersion: machine.openshift.io/v1beta1
 kind: MachineSet
 metadata:

@@ -1,7 +1,23 @@
 # Worker MachineSets as an OpenShift IPI cluster on Google Cloud lists them (shape from
-# the OpenShift docs' GCP MachineSet sample; names and IDs invented). The second entry is
-# a GPU MachineSet this pattern made on an earlier run, which must not be copied.
+# the OpenShift docs' GCP MachineSet sample; names and IDs invented). The first entry is
+# a GPU MachineSet this pattern made on an earlier run, which must not be copied. The
+# worker has fields the GPU MachineSet must change or drop (a gpus entry, a small
+# pd-standard boot disk) and a second disk it must keep.
 resources:
+  # Listed first, as the API lists MachineSets by name. Scaled to 0 by hand after the first run.
+  - apiVersion: machine.openshift.io/v1beta1
+    kind: MachineSet
+    metadata:
+      name: mcgv-x7k2p-nvidia-gpu-a
+      namespace: openshift-machine-api
+    spec:
+      replicas: 0
+      template:
+        spec:
+          providerSpec:
+            value:
+              machineType: g2-standard-8
+              zone: us-central1-a
   - apiVersion: machine.openshift.io/v1beta1
     kind: MachineSet
     metadata:
@@ -42,6 +58,14 @@ resources:
                   labels: null
                   sizeGb: 120
                   type: pd-standard
+                - autoDelete: true
+                  boot: false
+                  labels: null
+                  sizeGb: 200
+                  type: pd-balanced
+              gpus:
+                - count: 1
+                  type: nvidia-tesla-t4
               machineType: n2-standard-4
               metadata:
                 creationTimestamp: null
@@ -61,16 +85,3 @@ resources:
               zone: us-central1-a
     status:
       replicas: 1
-  - apiVersion: machine.openshift.io/v1beta1
-    kind: MachineSet
-    metadata:
-      name: mcgv-x7k2p-nvidia-gpu-us-central1-a
-      namespace: openshift-machine-api
-    spec:
-      replicas: 1
-      template:
-        spec:
-          providerSpec:
-            value:
-              machineType: g2-standard-8
-              zone: us-central1-a

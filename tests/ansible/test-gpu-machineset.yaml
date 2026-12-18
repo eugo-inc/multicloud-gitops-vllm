@@ -1,7 +1,9 @@
 ---
-# Offline test of the GPU MachineSet templates (ansible/templates/gpu-machineset-*.yaml.j2)
-# and of the playbook's choice of source MachineSet, with no cluster. Run by
-# tests/run-offline.sh.
+# Offline test of the GPU MachineSet job with no cluster: each play feeds a MachineSet list
+# (fixtures/, as the API lists them, by name) to ansible/tasks/gpu-machineset-definition.yaml,
+# the same tasks ansible/create-gpu-machineset.yaml runs, and checks the MachineSet it picks,
+# the GPU MachineSet it renders (ansible/templates/gpu-machineset-*.yaml.j2) and whether it
+# would apply it. Run by tests/run-offline.sh.
 - name: Render the Google Cloud GPU MachineSet from a fixture
   hosts: localhost
   connection: local
@@ -12,32 +14,31 @@
     rhvp_machinesets: "{{ lookup('ansible.builtin.file', 'fixtures/gcp-machinesets.yaml') | from_yaml }}"
     rhvp_infrastructure_name: mcgv-x7k2p
     rhvp_gpu: "{{ gpu_platforms.GCP }}"
+    rhvp_gpu_template_dir: "{{ playbook_dir }}/../../ansible/templates"
   tasks:
-    - name: Pick the source the way the playbook does
-      ansible.builtin.set_fact:
-        rhvp_source_machineset: >-
-          {{ rhvp_machinesets.resources
-             | rejectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
-             | first }}
-
-    - name: Render
-      ansible.builtin.set_fact:
-        ms: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+    - name: Build the GPU MachineSet as the playbook does
+      ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
 
     - name: Check the result
       vars:
+        ms: "{{ rhvp_gpu_machineset }}"
         pv: "{{ ms.spec.template.spec.providerSpec.value }}"
         src_pv: "{{ rhvp_source_machineset.spec.template.spec.providerSpec.value }}"
       ansible.builtin.assert:
         that:
+          # The GPU MachineSet is listed first and is not copied.
+          - rhvp_machinesets.resources[0].metadata.name == 'mcgv-x7k2p-nvidia-gpu-a'
           - rhvp_source_machineset.metadata.name == 'mcgv-x7k2p-worker-a'
           - ms.kind == 'MachineSet'
-          - ms.metadata.name == 'mcgv-x7k2p-nvidia-gpu-us-central1-a'
+          # The zone's letter, as the installer names its worker MachineSets.
+          - ms.metadata.name == 'mcgv-x7k2p-nvidia-gpu-a'
           - ms.metadata.namespace == 'openshift-machine-api'
           - ms.metadata.uid is not defined
           - ms.metadata.resourceVersion is not defined
           - ms.status is not defined
-          - ms.spec.replicas == 1
+          # It exists with replicas 0 (scaled down by hand): the job keeps that, and applies.
+          - ms.spec.replicas == 0
+          - rhvp_gpu_apply | bool
           - ms.spec.selector.matchLabels['machine.openshift.io/cluster-api-machineset'] == ms.metadata.name
           - ms.spec.template.metadata.labels['machine.openshift.io/cluster-api-machineset'] == ms.metadata.name
           - ms.spec.template.spec.metadata.labels['node-role.kubernetes.io/nvidia-gpu'] == ''
@@ -45,12 +46,18 @@
           - pv.machineType == 'g2-standard-8'
           - pv.onHostMaintenance == 'Terminate'
           - pv.restartPolicy == 'Always'
+          # The source's gpus entry is dropped (g2 machines come with their L4).
+          - src_pv.gpus is defined
           - pv.gpus is not defined
-          - pv.disks | length == 1
+          # The boot disk gets the type and the minimum size; the second disk is kept as it is.
+          - pv.disks | length == 2
+          - src_pv.disks[0].type == 'pd-standard'
           - pv.disks[0].type == 'pd-ssd'
+          - src_pv.disks[0].sizeGb == 120
           - pv.disks[0].sizeGb == 128
           - pv.disks[0].image == src_pv.disks[0].image
           - pv.disks[0].boot
+          - pv.disks[1] == src_pv.disks[1]
           - pv.zone == src_pv.zone
           - pv.region == src_pv.region
           - pv.projectID == src_pv.projectID
@@ -62,6 +69,88 @@
           - pv.kind == 'GCPMachineProviderSpec'
         fail_msg: "GPU MachineSet render is wrong: {{ ms | to_nice_yaml }}"
 
+- name: Google Cloud with zones set, a long cluster name, and a Spot source
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../ansible/vars/gpu-machineset.yaml
+  vars:
+    fixture: "{{ lookup('ansible.builtin.file', 'fixtures/gcp-machinesets.yaml') | from_yaml }}"
+    worker_a: "{{ fixture.resources[1] }}"
+    rhvp_gpu_template_dir: "{{ playbook_dir }}/../../ansible/templates"
+  tasks:
+    - name: Zones not set, workers in two zones
+      vars:
+        worker_b: >-
+          {{ worker_a | combine({'metadata': {'name': 'mcgv-x7k2p-worker-b'},
+             'spec': {'template': {'spec': {'providerSpec': {'value': {'zone': 'us-central1-b'}}}}}}, recursive=true) }}
+        rhvp_machinesets: {resources: "{{ [fixture.resources[0], worker_a, worker_b] }}"}
+        rhvp_infrastructure_name: mcgv-x7k2p
+        rhvp_gpu: "{{ gpu_platforms.GCP }}"
+      block:
+        - name: Build with zones not set
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Check that the first worker listed was picked
+          ansible.builtin.assert:
+            that:
+              - gpu_platforms.GCP.zones == []
+              - rhvp_source_machineset.metadata.name == 'mcgv-x7k2p-worker-a'
+              - rhvp_gpu_machineset.metadata.name == 'mcgv-x7k2p-nvidia-gpu-a'
+
+    - name: Zones set; the first one has no worker MachineSet, the second one does
+      vars:
+        worker_b: >-
+          {{ worker_a | combine({'metadata': {'name': 'mcgv-x7k2p-worker-b'},
+             'spec': {'template': {'spec': {'providerSpec': {'value': {'zone': 'us-central1-b'}}}}}}, recursive=true) }}
+        rhvp_machinesets: {resources: "{{ [worker_a, worker_b] }}"}
+        rhvp_infrastructure_name: mcgv-x7k2p
+        rhvp_gpu: "{{ gpu_platforms.GCP | combine({'zones': ['europe-west4-b', 'us-central1-b', 'us-central1-a']}) }}"
+      block:
+        - name: Build with zones set
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Check that zone b was picked
+          ansible.builtin.assert:
+            that:
+              - rhvp_source_machineset.metadata.name == 'mcgv-x7k2p-worker-b'
+              - rhvp_gpu_machineset.metadata.name == 'mcgv-x7k2p-nvidia-gpu-b'
+              - rhvp_gpu_machineset.spec.template.spec.providerSpec.value.zone == 'us-central1-b'
+              # Nothing there yet: created with gpu_replicas.
+              - rhvp_gpu_machineset.spec.replicas == 1
+              - rhvp_gpu_apply | bool
+
+    - name: The longest names, from a Spot source
+      vars:
+        # The installer's infrastructure name is at most 27 characters; northamerica-northeast2
+        # (25-character zones) offers L4 in zones a and b.
+        long_worker: >-
+          {{ worker_a | combine({'spec': {'template': {'spec': {'providerSpec': {'value': {
+             'region': 'northamerica-northeast2', 'zone': 'northamerica-northeast2-a',
+             'preemptible': true, 'provisioningModel': 'Spot'}}}}}}, recursive=true) }}
+        rhvp_machinesets: {resources: "{{ [long_worker] }}"}
+        rhvp_infrastructure_name: twenty-one-char-names-x7k2p
+        rhvp_gpu: "{{ gpu_platforms.GCP }}"
+      block:
+        - name: Build with the longest names
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Check that every name and label value fits in 63 characters, and the VM is regular
+          vars:
+            labels: >-
+              {{ (rhvp_gpu_machineset.spec.selector.matchLabels | dict2items)
+                 + (rhvp_gpu_machineset.spec.template.metadata.labels | dict2items) }}
+            pv: "{{ rhvp_gpu_machineset.spec.template.spec.providerSpec.value }}"
+          ansible.builtin.assert:
+            that:
+              - rhvp_infrastructure_name | length == 27
+              - rhvp_gpu_machineset.metadata.name == rhvp_infrastructure_name ~ '-nvidia-gpu-a'
+              - labels | map(attribute='value') | map('length') | max <= 63
+              - pv.zone == 'northamerica-northeast2-a'
+              - pv.preemptible is not defined
+              - pv.provisioningModel is not defined
+
 - name: Render the Azure GPU MachineSet from a fixture
   hosts: localhost
   connection: local
@@ -72,29 +161,26 @@
     rhvp_machinesets: "{{ lookup('ansible.builtin.file', 'fixtures/azure-machinesets.yaml') | from_yaml }}"
     rhvp_infrastructure_name: mcgv-q4w9z
     rhvp_gpu: "{{ gpu_platforms.Azure }}"
+    rhvp_gpu_template_dir: "{{ playbook_dir }}/../../ansible/templates"
   tasks:
-    - name: Pick the source the way the playbook does
-      ansible.builtin.set_fact:
-        rhvp_source_machineset: >-
-          {{ rhvp_machinesets.resources
-             | rejectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
-             | first }}
-
-    - name: Render
-      ansible.builtin.set_fact:
-        ms: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+    - name: Build the GPU MachineSet as the playbook does
+      ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
 
     - name: Check the result
       vars:
+        ms: "{{ rhvp_gpu_machineset }}"
         pv: "{{ ms.spec.template.spec.providerSpec.value }}"
         src_pv: "{{ rhvp_source_machineset.spec.template.spec.providerSpec.value }}"
       ansible.builtin.assert:
         that:
+          # The GPU MachineSet is listed first and is not copied.
+          - rhvp_machinesets.resources[0].metadata.name == 'mcgv-q4w9z-nvidia-gpu-eastus1'
           - rhvp_source_machineset.metadata.name == 'mcgv-q4w9z-worker-eastus1'
           - ms.metadata.name == 'mcgv-q4w9z-nvidia-gpu-eastus1'
           - ms.metadata.uid is not defined
           - ms.status is not defined
           - ms.spec.replicas == 1
+          - rhvp_gpu_apply | bool
           - ms.spec.selector.matchLabels['machine.openshift.io/cluster-api-machineset'] == ms.metadata.name
           - ms.spec.template.metadata.labels['machine.openshift.io/cluster-api-machineset'] == ms.metadata.name
           - ms.spec.template.spec.metadata.labels['node-role.kubernetes.io/nvidia-gpu'] == ''
@@ -103,7 +189,10 @@
           # Spot is off by default: a regular VM.
           - gpu_platforms.Azure.spot is false
           - pv.spotVMOptions is not defined
+          # The OS disk gets the type and the minimum size.
+          - src_pv.osDisk.diskSizeGB == 64
           - pv.osDisk.diskSizeGB == 128
+          - src_pv.osDisk.managedDisk.storageAccountType == 'StandardSSD_LRS'
           - pv.osDisk.managedDisk.storageAccountType == 'Premium_LRS'
           - pv.osDisk.osType == 'Linux'
           - pv.zone == '1'
@@ -129,30 +218,48 @@
   vars:
     rhvp_machinesets: "{{ lookup('ansible.builtin.file', 'fixtures/azure-machinesets.yaml') | from_yaml }}"
     rhvp_infrastructure_name: mcgv-q4w9z
-    rhvp_gpu: "{{ gpu_platforms.Azure | combine({'spot': true}) }}"
+    rhvp_gpu_template_dir: "{{ playbook_dir }}/../../ansible/templates"
   tasks:
-    - name: Pick the source the way the playbook does
-      ansible.builtin.set_fact:
-        rhvp_source_machineset: >-
-          {{ rhvp_machinesets.resources
-             | rejectattr('metadata.name', 'search', '-' ~ gpu_machineset_suffix ~ '-')
-             | first }}
-
     - name: Render with spot true
+      vars:
+        rhvp_gpu: "{{ gpu_platforms.Azure | combine({'spot': true}) }}"
+      ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+    - name: Keep it
       ansible.builtin.set_fact:
-        ms: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+        ms: "{{ rhvp_gpu_machineset }}"
 
     - name: Render with the default settings, to compare
       vars:
         rhvp_gpu: "{{ gpu_platforms.Azure }}"
+      ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+    - name: Keep it
       ansible.builtin.set_fact:
-        ms_default: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+        ms_default: "{{ rhvp_gpu_machineset }}"
 
     - name: Render with spot as the quoted string "false" in the vars file
       vars:
         rhvp_gpu: "{{ gpu_platforms.Azure | combine({'spot': 'false'}) }}"
+      ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+    - name: Keep it
       ansible.builtin.set_fact:
-        ms_string_false: "{{ lookup('ansible.builtin.template', '../../ansible/templates/' ~ rhvp_gpu.template) | from_yaml }}"
+        ms_string_false: "{{ rhvp_gpu_machineset }}"
+
+    - name: Render with the default settings from a Spot source
+      vars:
+        rhvp_gpu: "{{ gpu_platforms.Azure }}"
+        rhvp_machinesets: >-
+          {{ {'resources': [rhvp_machinesets_fixture.resources[1] | combine({'spec': {'template': {'spec':
+             {'providerSpec': {'value': {'spotVMOptions': {}}}}}}}, recursive=true)]} }}
+        rhvp_machinesets_fixture: "{{ lookup('ansible.builtin.file', 'fixtures/azure-machinesets.yaml') | from_yaml }}"
+      ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+    - name: Keep it
+      ansible.builtin.set_fact:
+        ms_from_spot: "{{ rhvp_gpu_machineset }}"
+        src_from_spot: "{{ rhvp_source_machineset }}"
 
     - name: Check the result
       vars:
@@ -171,4 +278,103 @@
           - (pv | dict2items | rejectattr('key', 'equalto', 'spotVMOptions') | items2dict) == pv_default
           - "(ms_default | combine({'spec': {'template': {'spec': {'providerSpec': {'value': {'spotVMOptions': {}}}}}}}, recursive=true)) == ms"
           - ms_string_false == ms_default
+          # Spot off and a Spot worker copied: the GPU machine is still a regular VM.
+          - src_from_spot.spec.template.spec.providerSpec.value.spotVMOptions is defined
+          - ms_from_spot.spec.template.spec.providerSpec.value.spotVMOptions is not defined
+          - ms_from_spot == ms_default
         fail_msg: "Spot GPU MachineSet render is wrong: {{ ms | to_nice_yaml }}"
+
+- name: Azure cases with no fixture change needed elsewhere
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../ansible/vars/gpu-machineset.yaml
+  vars:
+    fixture: "{{ lookup('ansible.builtin.file', 'fixtures/azure-machinesets.yaml') | from_yaml }}"
+    gpu_ms: "{{ fixture.resources[0] }}"
+    worker: "{{ fixture.resources[1] }}"
+    rhvp_infrastructure_name: mcgv-q4w9z
+    rhvp_gpu: "{{ gpu_platforms.Azure }}"
+    rhvp_gpu_template_dir: "{{ playbook_dir }}/../../ansible/templates"
+  tasks:
+    - name: A region with no zones
+      vars:
+        rhvp_machinesets:
+          resources:
+            - "{{ worker | combine({'spec': {'template': {'spec': {'providerSpec': {'value': {'zone': ''}}}}}}, recursive=true) }}"
+      block:
+        - name: Build with a zone-less source
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Check the name
+          ansible.builtin.assert:
+            that:
+              - rhvp_gpu_machineset.metadata.name == 'mcgv-q4w9z-nvidia-gpu-eastus'
+              - rhvp_gpu_apply | bool
+
+    - name: A GPU MachineSet of another name is already there
+      vars:
+        rhvp_machinesets:
+          resources:
+            - "{{ gpu_ms | combine({'metadata': {'name': 'mcgv-q4w9z-nvidia-gpu-eastus2'}}, recursive=true) }}"
+            - "{{ worker }}"
+      block:
+        - name: Build next to another GPU MachineSet
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Check that no second one is applied
+          ansible.builtin.assert:
+            that:
+              - rhvp_gpu_machineset.metadata.name == 'mcgv-q4w9z-nvidia-gpu-eastus1'
+              - not rhvp_gpu_apply | bool
+
+    - name: Only GPU MachineSets, nothing to copy
+      vars:
+        rhvp_machinesets: {resources: "{{ [gpu_ms] }}"}
+      block:
+        - name: Build with nothing to copy (fails on purpose; the rescue checks the message)
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Not reached
+          ansible.builtin.fail:
+            msg: the tasks should have failed with no MachineSet to copy
+      rescue:
+        - name: Check the message
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('No MachineSet to copy')
+              - ansible_failed_result.msg is search('mcgv-q4w9z-nvidia-gpu-eastus1')
+
+    - name: Zones set, none of them in the cluster
+      vars:
+        rhvp_machinesets: {resources: "{{ [gpu_ms, worker] }}"}
+        rhvp_gpu: "{{ gpu_platforms.Azure | combine({'zones': [2, '3']}) }}"
+      block:
+        - name: Build with zones the cluster lacks (fails on purpose; the rescue checks the message)
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Not reached
+          ansible.builtin.fail:
+            msg: the tasks should have failed with no MachineSet in the chosen zones
+      rescue:
+        - name: Check the message
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('None of the zones')
+              - ansible_failed_result.msg is search('2, 3')
+              - ansible_failed_result.msg is search('are in. 1')
+
+    - name: Zones set as numbers, one of them in the cluster
+      vars:
+        rhvp_machinesets: {resources: "{{ [gpu_ms, worker] }}"}
+        rhvp_gpu: "{{ gpu_platforms.Azure | combine({'zones': [2, 1]}) }}"
+      block:
+        - name: Build with a zone given as a number
+          ansible.builtin.include_tasks: ../../ansible/tasks/gpu-machineset-definition.yaml
+
+        - name: Check that zone 1 was picked
+          ansible.builtin.assert:
+            that:
+              - rhvp_source_machineset.metadata.name == 'mcgv-q4w9z-worker-eastus1'
+              - rhvp_gpu_machineset.metadata.name == 'mcgv-q4w9z-nvidia-gpu-eastus1'

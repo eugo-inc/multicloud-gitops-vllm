@@ -1,7 +1,23 @@
 # Worker MachineSets as an OpenShift IPI cluster on Azure lists them (shape from the
-# OpenShift docs' Azure MachineSet sample; names and IDs invented). The second entry is a
-# GPU MachineSet this pattern made on an earlier run, which must not be copied.
+# OpenShift docs' Azure MachineSet sample; names and IDs invented). The first entry is a
+# GPU MachineSet this pattern made on an earlier run, which must not be copied. The
+# worker's OS disk is smaller than the minimum and of another type, so both overrides show.
 resources:
+  # Listed first, as the API lists MachineSets by name.
+  - apiVersion: machine.openshift.io/v1beta1
+    kind: MachineSet
+    metadata:
+      name: mcgv-q4w9z-nvidia-gpu-eastus1
+      namespace: openshift-machine-api
+    spec:
+      replicas: 1
+      template:
+        spec:
+          providerSpec:
+            value:
+              vmSize: Standard_NC8as_T4_v3
+              location: eastus
+              zone: "1"
   - apiVersion: machine.openshift.io/v1beta1
     kind: MachineSet
     metadata:
@@ -47,9 +63,9 @@ resources:
               networkResourceGroup: mcgv-q4w9z-rg
               osDisk:
                 diskSettings: {}
-                diskSizeGB: 128
+                diskSizeGB: 64
                 managedDisk:
-                  storageAccountType: Premium_LRS
+                  storageAccountType: StandardSSD_LRS
                 osType: Linux
               publicIP: false
               publicLoadBalancer: mcgv-q4w9z
@@ -62,17 +78,3 @@ resources:
               zone: "1"
     status:
       replicas: 1
-  - apiVersion: machine.openshift.io/v1beta1
-    kind: MachineSet
-    metadata:
-      name: mcgv-q4w9z-nvidia-gpu-eastus1
-      namespace: openshift-machine-api
-    spec:
-      replicas: 1
-      template:
-        spec:
-          providerSpec:
-            value:
-              vmSize: Standard_NC8as_T4_v3
-              location: eastus
-              zone: "1"
