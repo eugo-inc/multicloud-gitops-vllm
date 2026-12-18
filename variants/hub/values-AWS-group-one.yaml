@@ -14,12 +14,13 @@
 # MachineSet with one g6.2xlarge worker (one NVIDIA L4 GPU), tainted
 # nvidia.com/gpu=true:NoSchedule and labeled node-role.kubernetes.io/nvidia-gpu.
 # AWS bills that instance by the hour while it runs. The job copies the first
-# MachineSet in openshift-machine-api and re-applies the result every 10 minutes.
+# MachineSet in openshift-machine-api by name, whatever its role or zone (README,
+# "Prerequisites"), and re-applies the result every 10 minutes.
 #
 # To turn the GPU machine off on every AWS spoke: delete this file in your fork, push,
-# wait for the spokes to sync, then delete the MachineSet named
-# <infrastructure-name>-nvidia-gpu-<zone> in openshift-machine-api on each spoke (README,
-# "Remove the GPU machine"). Without the file, the spoke runs only the hello-world job.
+# wait for the spokes to sync, then delete the GPU MachineSet in openshift-machine-api on
+# each spoke, the one `oc get machinesets -n openshift-machine-api | grep nvidia-gpu` shows
+# (README, "Remove the GPU machine"). Without the file, the spoke runs only the hello-world job.
 #
 # clusterGroup.imperative.jobs is a list, and a list in a later values file replaces
 # the earlier one, so this file restates group-one's hello-world job. Keep it in step
@@ -43,17 +44,13 @@ clusterGroup:
           - 'machineset_taints=[{"effect":"NoSchedule","key":"nvidia.com/gpu","value":"true"}]'
           - 'machineset_node_labels={"node-role.kubernetes.io/nvidia-gpu":""}'
           - machineset_api_version=machine.openshift.io/v1beta1
-    # Replaces the imperative ServiceAccount's default read-only ClusterRole; the
-    # last rule keeps read access to everything.
+    # Replaces the imperative ServiceAccount's default read-only ClusterRole: write
+    # access to MachineSets, read access to everything.
     clusterRoleYaml:
       - apiGroups:
           - "*"
         resources:
           - machinesets
-          - persistentvolumeclaims
-          - datavolumes
-          - dataimportcrons
-          - datasources
         verbs:
           - "*"
       - apiGroups:
