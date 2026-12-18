@@ -6,6 +6,7 @@ Patterns utility container (it has helm, yq, ansible, PyYAML and pytest).
 
 import fnmatch
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -269,6 +270,9 @@ def test_imperative_role_can_write_machinesets(case):
     assert any(
         "machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"]
     )
+    # The jobs read Infrastructure and MachineSets and apply MachineSets: no other write.
+    writes = [r for r in role["rules"] if set(r["verbs"]) - {"get", "list", "watch"}]
+    assert [r["resources"] for r in writes] == [["machinesets"]]
 
 
 @pytest.mark.parametrize("case", SPOKES)
@@ -276,7 +280,8 @@ def test_server_app_overrides(case):
     app = by_kind(docs(f"clustergroup/{case}.yaml"), "Application")["ray-serve-llm"]
     params = app_params(app)
     assert params["hfmodel.key"] == "secret/data/global/hfmodel"
-    assert params["rebuildOnCommit.enabled"] == "false"
+    # The chart has no rebuild-on-commit job here, so nothing turns it off.
+    assert "rebuildOnCommit.enabled" not in params
     assert app["spec"]["syncPolicy"]["automated"] == {}
     assert app["spec"]["syncPolicy"]["retry"]["limit"] == 20
     ignored = app["spec"]["ignoreDifferences"]
@@ -444,6 +449,242 @@ def test_server_accepts_the_config_the_chart_renders(platform, tmp_path):
     assert cfg["model_revision"] == model["revision"]
     kwargs = serve_app.build_llm_config_kwargs(cfg)
     assert kwargs["model_loading_config"]["model_id"] == model["id"]
+
+
+# ---- settings that are off by default, and the charts' checks ------------------------------
+
+
+def test_keda_mode_adds_the_autoscaler_objects():
+    ds = docs("charts/ray-serve-llm-AWS-keda.yaml")
+    names = kinds_names(ds)
+    assert {
+        ("ScaledObject", "ray-serve-llm"),
+        ("ServiceMonitor", "ray-serve-llm"),
+    } <= names
+    assert any(kind == "TriggerAuthentication" for kind, _ in names)
+    assert any(kind == "Secret" for kind, _ in names)
+    dep = by_kind(ds, "Deployment")["ray-serve-llm"]
+    (server,) = [
+        c
+        for c in dep["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "server"
+    ]
+    assert "metrics" in {p["name"] for p in server["ports"]}
+    # Not in the default render.
+    assert not any(
+        kind in ("ScaledObject", "TriggerAuthentication")
+        for kind, _ in kinds_names(docs("charts/ray-serve-llm-AWS.yaml"))
+    )
+
+
+def test_shared_compile_cache_is_read_write_many():
+    claims = pvcs("charts/ray-serve-llm-AWS-cache-shared.yaml")
+    assert claims["ray-serve-llm-compile-cache"]["spec"]["accessModes"] == [
+        "ReadWriteMany"
+    ]
+
+
+def test_time_slicing_config_reaches_the_cluster_policy():
+    ds = docs("charts/nvidia-gpu-config-AWS-time-slicing.yaml")
+    config = by_kind(ds, "ConfigMap")["time-slicing-config"]
+    assert "replicas: 2" in config["data"]["any"]
+    policy = by_kind(ds, "ClusterPolicy")["nvidia-gpu-cluster-policy"]
+    assert policy["spec"]["devicePlugin"]["config"] == {
+        "default": "any",
+        "name": "time-slicing-config",
+    }
+
+
+def helm_template(chart, tmp_path, sets=(), values=None):
+    """helm template of a chart in charts/all/ with values-global.yaml, then a values file
+    (typed, as YAML is) and --set arguments (as Argo CD passes app overrides)."""
+    args = ["helm", "template", "x", str(REPO / "charts" / "all" / chart)]
+    args += ["-f", str(REPO / "values-global.yaml")]
+    if values is not None:
+        path = tmp_path / "values.yaml"
+        path.write_text(yaml.safe_dump(values))
+        args += ["-f", str(path)]
+    for item in sets:
+        args += ["--set", item]
+    return subprocess.run(args, capture_output=True, text=True, check=False)
+
+
+KEDA = "global.scaleOut.mode=keda"
+TWO_REPLICAS = [
+    "server.autoscaling.maxReplicas=2",
+    "server.autoscaling.targetOngoingRequests=5",
+]
+SHARED_GPU = {
+    "server": {
+        "autoscaling": {"maxReplicas": 2, "targetOngoingRequests": 5},
+        "gpuPerReplica": 0.5,
+        "engineKwargs": {"gpu_memory_utilization": 0.99},
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "chart, sets, values, message",
+    [
+        (
+            "ray-serve-llm",
+            ["global.scaleOut.mode=bogus"],
+            None,
+            "global.scaleOut.mode must be none or keda",
+        ),
+        (
+            "ray-serve-llm",
+            ["global.gpuOperators=bogus"],
+            None,
+            "global.gpuOperators must be install or reuse",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.minReplicas=1"],
+            None,
+            "moved to server.autoscaling.minReplicas",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.autoscaling.minReplicas=0"],
+            None,
+            "minReplicas must be a whole number",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.autoscaling.maxReplicas=0"],
+            None,
+            "maxReplicas must be a whole number",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.autoscaling.targetOngoingRequests=-1"],
+            None,
+            "targetOngoingRequests must be a",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.autoscaling.maxReplicas=2"],
+            None,
+            "targetOngoingRequests must be set",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.gpuPerReplica=0"],
+            None,
+            "gpuPerReplica must be a number above 0",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.gpuPerReplica=2"],
+            None,
+            "must be at most 1 when a replica has one worker",
+        ),
+        (
+            "ray-serve-llm",
+            [
+                "server.gpuPerReplica=3",
+                "server.gpuCount=3",
+                "server.engineKwargs.tensor_parallel_size=2",
+            ],
+            None,
+            "must be 1 or equal engineKwargs.tensor_parallel_size",
+        ),
+        ("ray-serve-llm", TWO_REPLICAS, None, "is more than server.gpuCount"),
+        (
+            "ray-serve-llm",
+            [],
+            SHARED_GPU,
+            "gpu_memory_utilization (0.99) must be at most",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.metricsPort=8000"],
+            None,
+            "server.metricsPort must be a port number",
+        ),
+        (
+            "ray-serve-llm",
+            ["server.streamBatchingIntervalMs=70000"],
+            None,
+            "streamBatchingIntervalMs must be",
+        ),
+        (
+            "ray-serve-llm",
+            ["compileCache.mode=bogus"],
+            None,
+            "compileCache.mode must be none, node or shared",
+        ),
+        (
+            "ray-serve-llm",
+            ["modelStorage.accessMode=bogus"],
+            None,
+            "modelStorage.accessMode must be",
+        ),
+        (
+            "ray-serve-llm",
+            [KEDA, "scaleOut.minPods=0"],
+            None,
+            "scaleOut.minPods must be",
+        ),
+        (
+            "ray-serve-llm",
+            [KEDA, "scaleOut.maxPods=0"],
+            None,
+            "scaleOut.maxPods must be",
+        ),
+        (
+            "ray-serve-llm",
+            [KEDA, "scaleOut.waitingRequestsPerPod=0"],
+            None,
+            "waitingRequestsPerPod must be",
+        ),
+        (
+            "ray-serve-llm",
+            [KEDA, "scaleOut.pollingIntervalSeconds=0"],
+            None,
+            "pollingIntervalSeconds must be",
+        ),
+        (
+            "ray-serve-llm",
+            [KEDA, "scaleOut.cooldownSeconds=4000"],
+            None,
+            "cooldownSeconds must be",
+        ),
+        (
+            "ray-serve-llm",
+            [KEDA, "scaleOut.thanosUrl=ftp://x"],
+            None,
+            "thanosUrl must be an http",
+        ),
+        # Argo CD passes app overrides like --set, which makes 0.5 a string (values.yaml says so).
+        ("ray-serve-llm", ["server.gpuPerReplica=0.5"], None, "got 0.5 (string)"),
+        (
+            "nvidia-gpu-config",
+            ["timeSlicing.enabled=true", "global.gpuOperators=reuse"],
+            None,
+            "timeSlicing.enabled needs global.gpuOperators install",
+        ),
+        (
+            "nvidia-gpu-config",
+            ["timeSlicing.enabled=true", "timeSlicing.replicas=1"],
+            None,
+            "timeSlicing.replicas",
+        ),
+    ],
+)
+def test_charts_refuse_bad_settings(chart, sets, values, message, tmp_path):
+    result = helm_template(chart, tmp_path, sets, values)
+    assert result.returncode != 0, f"rendered with {sets} {values}"
+    assert message in result.stderr, result.stderr
+
+
+def test_a_shared_gpu_renders_from_a_values_file(tmp_path):
+    values = yaml.safe_load(yaml.safe_dump(SHARED_GPU))
+    values["server"]["engineKwargs"]["gpu_memory_utilization"] = 0.45
+    values["server"]["gpuCount"] = 1
+    result = helm_template("ray-serve-llm", tmp_path, values=values)
+    assert result.returncode == 0, result.stderr
 
 
 # ---- secrets -------------------------------------------------------------------------------

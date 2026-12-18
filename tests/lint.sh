@@ -5,13 +5,14 @@
 #   ruff 0.16.8 and mypy 2.3.1 on the Python files, hadolint 2.15.1 on the Containerfile and
 #   markdownlint-cli 0.49.1 on the Markdown files, each with its settings in .github/linters/,
 #   or super-linter's own where the repository has none (flake8: line length 120, E203 off);
-#   and a byte-compile of every Python file.
+#   the clustergroup schema check of .github/workflows/jsonschema.yaml on the merged values
+#   files; and a byte-compile of every Python file.
 # Super linter's other checks (textlint, gitleaks, trivy, zizmor, actionlint and more) do not
 # run here.
 #
 # It lints a copy of the files git tracks or would track, so a local cache (such as .ansible/)
 # cannot hide a missing collection. Run by tests/run-offline.sh. Needs docker or podman, and
-# network access to PyPI, docker.io and ghcr.io.
+# network access to PyPI, docker.io, ghcr.io and raw.githubusercontent.com.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -42,7 +43,7 @@ mkdir -p "${SRC}"
   python3 -m venv /tmp/lint
   export PATH="/tmp/lint/bin:${PATH}"
   /tmp/lint/bin/pip install --quiet --disable-pip-version-check \
-    ansible-lint==26.11.1 black==26.5.1 flake8==7.3.0 ruff==0.16.8 mypy==2.3.1
+    ansible-lint==26.11.1 black==26.5.1 flake8==7.3.0 ruff==0.16.8 mypy==2.3.1 check-jsonschema==0.40.0
   mapfile -t py < <(find . -name "*.py" -not -path "./.git/*" | sort)
   echo "lint.sh: byte-compile"
   python3 -m py_compile "${py[@]}"
@@ -60,6 +61,17 @@ mkdir -p "${SRC}"
   echo "lint.sh: mypy"
   for f in "${py[@]}"; do
     /tmp/lint/bin/mypy --config-file .github/linters/.mypy.ini --cache-dir /dev/null --no-error-summary "$f"
+  done
+  echo "lint.sh: clustergroup schema"
+  schema=https://raw.githubusercontent.com/validatedpatterns/clustergroup-chart/refs/heads/main/values.schema.json
+  check() {
+    yq eval-all ". as \$item ireduce ({}; . * \$item )" "$@" > /tmp/merged.yaml
+    /tmp/lint/bin/check-jsonschema --fill-defaults --schemafile "${schema}" /tmp/merged.yaml
+  }
+  check values-global.yaml variants/hub/values-hub.yaml
+  for cloud in AWS GCP Azure; do
+    f="variants/hub/values-${cloud}-group-one.yaml"
+    if [[ -f "${f}" ]]; then check values-global.yaml variants/hub/values-group-one.yaml "${f}"; fi
   done
 '
 echo "lint.sh: hadolint"

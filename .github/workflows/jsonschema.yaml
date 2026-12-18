@@ -57,3 +57,24 @@ jobs:
             rm -f tmp.yaml
           done
 
+      # The values files of this pattern are under variants/hub/, which the step above does not
+      # read. Each cluster merges them in this order; lists are replaced, as helm does.
+      - name: Verify ClusterGroup values.schema.json against the variants/hub files, merged per cluster
+        run: |
+          set -e
+          check() {
+            # disable shellcheck of single quotes in yq
+            # shellcheck disable=2016
+            yq eval-all '. as $item ireduce ({}; . * $item )' "$@" > tmp.yaml
+            check-jsonschema --fill-defaults --schemafile https://raw.githubusercontent.com/validatedpatterns/clustergroup-chart/refs/heads/main/values.schema.json tmp.yaml
+            rm -f tmp.yaml
+          }
+          echo "hub: values-global.yaml variants/hub/values-hub.yaml"
+          check values-global.yaml variants/hub/values-hub.yaml
+          for cloud in AWS GCP Azure; do
+            f="variants/hub/values-${cloud}-group-one.yaml"
+            if [[ -f "${f}" ]]; then
+              echo "group-one spoke on ${cloud}: values-global.yaml variants/hub/values-group-one.yaml ${f}"
+              check values-global.yaml variants/hub/values-group-one.yaml "${f}"
+            fi
+          done

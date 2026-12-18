@@ -50,6 +50,10 @@
 #   charts/ray-serve-llm-GCP-cache-node.yaml
 #                                   the server chart on Google Cloud with compileCache.mode
 #                                   node, which adds the compile-cache volume
+#   charts/ray-serve-llm-AWS-keda.yaml, charts/ray-serve-llm-AWS-cache-shared.yaml,
+#   charts/nvidia-gpu-config-AWS-time-slicing.yaml
+#                                   settings that are off by default: global.scaleOut.mode
+#                                   keda, compileCache.mode shared, timeSlicing.enabled
 #   charts/ray-serve-llm-AWS-reuse.yaml
 #                                   the server chart on the spoke-reuse fork
 # and the same pattern installed from a private repository (TOKEN_SECRET, an SSH key;
@@ -326,6 +330,15 @@ done
 # (overrides/values-GCP.yaml).
 CHART_SETS=(--set compileCache.mode=node)
 render_spoke_charts spoke-gcp -GCP-cache-node "${REPO_ROOT}" ray-serve-llm
+# Settings that are off by default, each rendered once so their objects are checked: the keda
+# scale-out (the chart supports it; the pattern does not install the autoscaler), a compile
+# cache shared by every server pod, and GPU time-slicing.
+CHART_SETS=(--set global.scaleOut.mode=keda)
+render_spoke_charts spoke-aws -AWS-keda "${REPO_ROOT}" ray-serve-llm
+CHART_SETS=(--set compileCache.mode=shared)
+render_spoke_charts spoke-aws -AWS-cache-shared "${REPO_ROOT}" ray-serve-llm
+CHART_SETS=(--set timeSlicing.enabled=true)
+render_spoke_charts spoke-aws -AWS-time-slicing "${REPO_ROOT}" nvidia-gpu-config
 CHART_SETS=()
 
 # A fork that turns the GPU machine off on Google Cloud spokes (README, "Remove the GPU machine").
