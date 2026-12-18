@@ -90,10 +90,6 @@ clusterGroup:
         # The token lives under the global prefix, which every cluster can read.
         - name: hfmodel.key
           value: secret/data/global/hfmodel
-        # No rebuild job on the spokes; a new commit takes effect on the next
-        # BuildConfig run (oc start-build ray-serve-llm -n vllm-inference).
-        - name: rebuildOnCommit.enabled
-          value: "false"
         # A private fork installed with TOKEN_SECRET and an SSH key needs no
         # override: the chart then builds with the key from Vault
         # (build.privateRepo in charts/all/ray-serve-llm/values.yaml). A fork

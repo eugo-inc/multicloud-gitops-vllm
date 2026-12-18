@@ -22,8 +22,8 @@ What ``main()`` does, in order:
    downloaded and loaded into vLLM). Only then is the ready file
    ``$RAY_TMPDIR/rhvp-ready`` written. The Kubernetes startup and readiness
    probes test for that file. In Ray 2.60.0's source, ``/-/healthz`` and
-   ``/v1/models`` do not wait for the model; ``scripts/local-smoke.sh`` logs
-   when each first answers.
+   ``/v1/models`` do not wait for the model; ``scripts/local-smoke.sh`` in
+   vllm-ray-inference-server logs when each first answers.
 6. Keeps the ready file in step with the app status (removes it if the app
    stops being RUNNING) until SIGTERM or SIGINT, then shuts Serve and Ray down.
    Ray Serve's autoscaler adding or removing a replica leaves the app RUNNING,
@@ -115,8 +115,8 @@ STATUS_POLL_INTERVAL_S = 10.0
 SCALE_POLL_INTERVAL_S = 1.0
 # Replicas that share a GPU each leave this part of the GPU's memory outside their share (gpu_memory_utilization at
 # most gpu_per_replica - 0.025), for what a replica holds outside gpu_memory_utilization, such as its CUDA context:
-# the room left then grows with the number of replicas. The chart and scripts/pattern_settings.py refuse the same
-# before a sync, and the comparison's plan.py (SHARED_GPU_RESERVE) for its two replicas.
+# the room left then grows with the number of replicas. The chart refuses the same before a sync, and so do, in
+# vllm-ray-inference-server, scripts/pattern_settings.py and the image comparison's plan.py (SHARED_GPU_RESERVE).
 SHARED_GPU_RESERVE = 0.025
 # Ray Serve LLM's own setting for how often it sends a streamed answer's tokens (milliseconds, read once when Ray
 # Serve LLM is imported, with float() on the raw value; 50 when unset). LLMConfig.experimental_configs
@@ -126,7 +126,8 @@ RAY_STREAM_INTERVAL_VAR = "RAYLLM_MODEL_RESPONSE_BATCH_TIMEOUT_MS"
 # stream_batching_interval_ms is 0 or within these bounds (milliseconds). The chart writes the value with Go's JSON
 # encoder, which writes a number below 1e-6 or from 1e21 up in exponent form (1e-7, 1e+21), and PyYAML reads an
 # exponent without a decimal point as text; within these bounds that never happens. Below 1 microsecond or above a
-# minute, an interval has no use. The chart and scripts/pattern_settings.py check the same bounds.
+# minute, an interval has no use. The chart (and scripts/pattern_settings.py in vllm-ray-inference-server) checks the
+# same bounds.
 STREAM_INTERVAL_MIN_MS = 0.001
 STREAM_INTERVAL_MAX_MS = 60000
 # Replica states that count towards the target when Ray reports no target.
@@ -179,7 +180,8 @@ ENV_OVERRIDES = {
     "RHVP_MODEL_REVISION": (("model_revision",), str),
     "RHVP_GPU_MEMORY_UTILIZATION": (("engine_kwargs", "gpu_memory_utilization"), float),
     "RHVP_MAX_MODEL_LEN": (("engine_kwargs", "max_model_len"), int),
-    # The comparison's ray-serve-llm preset sets "null", so Ray Serve LLM's own variable decides on every side,
+    # vllm-ray-inference-server's image comparison (its ray-serve-llm preset) sets "null", so Ray Serve LLM's own
+    # variable decides on every side,
     # whatever llm.yaml it reads (on OpenShift, the live server's ConfigMap).
     "RHVP_STREAM_BATCHING_INTERVAL_MS": (("stream_batching_interval_ms",), _interval_or_null),
 }
@@ -325,8 +327,8 @@ def engine_flags(argv: List[str], types: Optional[Mapping[str, Any]] = None) -> 
     """The vLLM engine flags among this program's arguments, as ``engine_kwargs`` (see ``ENGINE_FLAGS_HELP``):
     ``--attention-backend FLASHINFER`` is ``{"attention_backend": "FLASHINFER"}``, ``--max-num-seqs=64`` is
     ``{"max_num_seqs": 64}``, ``--enforce-eager`` is ``{"enforce_eager": True}`` and ``--no-enable-prefix-caching``
-    is ``{"enable_prefix_caching": False}``. So the image comparison can give a ``ray-serve-llm`` side the engine
-    flags of a ``vllm-openai`` side, in the forms listed there.
+    is ``{"enable_prefix_caching": False}``. So the image comparison of vllm-ray-inference-server can give a
+    ``ray-serve-llm`` side the engine flags of a ``vllm-openai`` side, in the forms listed there.
 
     ``types`` (from ``vllm_argument_types``) is the declared type of each engine argument: with it, a name it does not
     list is refused and each value must be of its argument's kind (``value_kind``). Without it only the form is
@@ -445,7 +447,7 @@ def load_config(
 ) -> Dict[str, Any]:
     """Read the YAML config at ``path``, apply ``RHVP_*`` overrides from
     ``env`` and then the engine flags ``flags`` (from ``engine_flags``), fill
-    defaults, validate, and return a normalised dict.
+    defaults, validate, and return a normalized dict.
 
     Raises ``ConfigError`` with a readable message on any problem.
     """

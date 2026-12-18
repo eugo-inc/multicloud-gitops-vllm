@@ -14,7 +14,8 @@
 {{- fail (printf "scaleOut.thanosUrl must be an http:// or https:// address; got %v" $so.thanosUrl) }}
 {{- end }}
 # Across pods (global.scaleOut.mode: keda): Red Hat's Custom Metrics Autoscaler
-# (overrides/values-scaleout-keda.yaml) adds and removes whole server pods. Its
+# (installed by vllm-ray-inference-server's overrides/values-scaleout-keda.yaml; this
+# pattern does not install it) adds and removes whole server pods. Its
 # signal is vLLM's waiting-request gauge, which Ray exports as
 # ray_vllm_num_requests_waiting on the metrics port (servicemonitor.yaml), read
 # from the cluster monitoring's Thanos Querier with the token of ServiceAccount
@@ -23,10 +24,9 @@
 # a pod is added while more than scaleOut.waitingRequestsPerPod requests wait per
 # pod, up to scaleOut.maxPods.
 #
-# The image comparison's runner pauses this autoscaler for a run with the
-# annotation autoscaling.keda.sh/paused-replicas: "0", and removes it when the run
-# ends; the ray-serve-llm app ignores that annotation
-# (overrides/values-scaleout-keda.yaml).
+# In vllm-ray-inference-server, the image comparison's runner pauses this autoscaler
+# for a run with the annotation autoscaling.keda.sh/paused-replicas: "0", and that
+# repository's overrides/values-scaleout-keda.yaml has Argo CD ignore the annotation.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:

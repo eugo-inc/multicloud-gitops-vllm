@@ -1,7 +1,6 @@
 {{/* Checks of the scale-out settings. Each rule fails the render with a message that
      names the key; the check itself renders nothing (templates/settings-check.yaml).
-     scripts/pattern_settings.py holds the same rules for scripts/validate-values.sh;
-     keep the two in step. */}}
+     The server checks the same rules when it starts (inference-server/serve_app.py). */}}
 
 {{/* True when the value is a whole number (YAML gives float64, --set gives int64). */}}
 {{- define "ray-serve-llm.isWhole" -}}
@@ -80,8 +79,7 @@
        gpu_memory_utilization times its total memory, and each running replica also holds
        memory outside that fraction (its CUDA context), so each leaves 0.025 of the GPU's
        memory outside its share, and the room left grows with the replica count (serve_app.py
-       SHARED_GPU_RESERVE and scripts/pattern_settings.py refuse the same; the comparison's
-       plan.py SHARED_GPU_RESERVE is the same 0.025). */ -}}
+       SHARED_GPU_RESERVE refuses the same). */ -}}
 {{- $gmu := $ek.gpu_memory_utilization -}}
 {{- if and (lt (float64 $gpr) 1.0) (gt (float64 $max) 1.0) (include "ray-serve-llm.isNumber" $gmu) -}}
 {{- if gt (float64 $gmu) (addf (subf $gpr 0.025) 0.000000001) -}}
@@ -91,8 +89,8 @@
 {{- if not (and (include "ray-serve-llm.isWhole" $srv.metricsPort) (ge (float64 $srv.metricsPort) 1.0) (le (float64 $srv.metricsPort) 65535.0) (ne (float64 $srv.metricsPort) (float64 $srv.httpPort))) -}}
 {{- fail (printf "server.metricsPort must be a port number (1 to 65535) other than server.httpPort; got %v (%s)" $srv.metricsPort (kindOf $srv.metricsPort)) -}}
 {{- end -}}
-{{- /* null, 0, or 0.001 to 60000 ms, as in serve_app.py (STREAM_INTERVAL_MIN_MS, STREAM_INTERVAL_MAX_MS) and
-       scripts/pattern_settings.py: configmap.yaml writes the value with toJson, which uses exponent form below
+{{- /* null, 0, or 0.001 to 60000 ms, as in serve_app.py (STREAM_INTERVAL_MIN_MS, STREAM_INTERVAL_MAX_MS):
+       configmap.yaml writes the value with toJson, which uses exponent form below
        1e-6 and from 1e21 up (1e-7, 1e+21), and the server's YAML reader takes such a number as text when it has
        no decimal point. */ -}}
 {{- $interval := $srv.streamBatchingIntervalMs -}}

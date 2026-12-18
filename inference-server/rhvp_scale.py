@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ``rhvp-scale`` log line: the one definition of its shape.
 
-The server writes one such line each time a replica count of its Ray Serve app changes. The image comparison reads
-them back (``scale_events`` in ``notebooks/rhvp_compare/logs.py``, a separate image, so it keeps its own copy of the
-field names); ``tests/test_scaleout_contract.py`` keeps that parser in step with this module.
+The server writes one such line each time a replica count of its Ray Serve app changes. In vllm-ray-inference-server,
+where this file comes from, the image comparison reads them back (``scale_events`` in
+``notebooks/rhvp_compare/logs.py``, a separate image, so it keeps its own copy of the field names), and
+``tests/test_scaleout_contract.py`` keeps that parser in step with this module.
 
 The line is one JSON object, written without spaces, so it always contains ``MARKER``. Log prefixes before it on the
 same line (a timestamp, a level, a logger name) are allowed::

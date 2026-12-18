@@ -1,7 +1,7 @@
 {{- if include "ray-serve-llm.inClusterBuild" . }}
 # Builds inference-server/Containerfile from this pattern's own git repository and
 # branch. The ConfigChange trigger starts the first build when Argo CD creates this
-# object; later builds come from ansible/rebuild-on-commit.yaml or `oc start-build`.
+# object; later builds come from `oc start-build ray-serve-llm`.
 apiVersion: build.openshift.io/v1
 kind: BuildConfig
 metadata:
