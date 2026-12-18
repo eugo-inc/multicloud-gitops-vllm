@@ -4,9 +4,10 @@
 
 This pattern is Red Hat's [Multicloud GitOps](https://validatedpatterns.io/patterns/multicloud-gitops/) pattern with
 one application added: an OpenAI-compatible LLM server that runs on every GPU cluster the hub manages, on Google
-Cloud, Azure and AWS. You install the hub once. Every OpenShift cluster you then import into Red Hat Advanced Cluster
-Management (ACM) with the label `clusterGroup=group-one` gets the NVIDIA GPU stack, one GPU worker, and the server,
-with no further steps.
+Cloud, Azure and AWS. You install the hub once. Every installer-provisioned OpenShift cluster on Google Cloud, Azure or
+AWS that you then import into Red Hat Advanced Cluster Management (ACM) with the label `clusterGroup=group-one` gets the
+NVIDIA GPU stack, one GPU worker, and the server, with no further steps (see [Prerequisites](#prerequisites) for what
+each cluster needs).
 
 **Community sandbox pattern by Eugo. It is not produced, supported or validated by Red Hat.**
 
@@ -14,7 +15,7 @@ To work with Eugo, visit [eugo.io](https://eugo.io/) or write to [info@eugo.io](
 
 The server is the one from Eugo's single-cluster pattern,
 [vllm-ray-inference-server](https://github.com/eugo-inc/vllm-ray-inference-server): one pod that runs Ray Serve LLM
-with the vLLM engine. Each cluster builds the server image from this repository, using stock packages only: PyPI
+with the vLLM engine. Each spoke builds the server image from this repository, using stock packages only: PyPI
 wheels on NVIDIA's CUDA UBI 9 image. No Eugo package, image or registry is used.
 
 ## Read this first: each spoke costs money
@@ -24,15 +25,15 @@ wheels on NVIDIA's CUDA UBI 9 image. No Eugo package, image or registry is used.
   `g6.2xlarge` with one NVIDIA L4 on AWS. The cloud bills it by the hour while it runs.
 - To stop that on a cloud, delete that cloud's file, `variants/hub/values-GCP-group-one.yaml`,
   `variants/hub/values-Azure-group-one.yaml` or `variants/hub/values-AWS-group-one.yaml`, **in your fork**, then
-  commit and push, **before** you import a spoke, and bring your own GPU worker. There is no switch for this in
-  `values-global.yaml`.
+  commit and push, **before** you import a spoke, and bring your own GPU worker (see
+  [Prerequisites](#prerequisites)). There is no switch for this in `values-global.yaml`.
 - Removing a spoke from the hub, or uninstalling the pattern, does **not** delete that machine. See
   [Remove the GPU machine](#remove-the-gpu-machine).
 
 ## What runs where
 
 | | Hub | Each `group-one` spoke |
-|---|---|---|
+| --- | --- | --- |
 | From Multicloud GitOps | OpenShift GitOps, ACM, Vault, External Secrets, `config-demo`, `hello-world` | OpenShift GitOps (pushed by ACM), External Secrets reading the hub's Vault, `config-demo`, `hello-world` |
 | Added by this pattern | the Hugging Face token in Vault, under the `global` prefix | Node Feature Discovery and the NVIDIA GPU Operator, one GPU worker, and the inference server in namespace `vllm-inference` |
 
@@ -48,13 +49,15 @@ How a spoke gets the server, step by step:
 3. On the spoke, Argo CD installs Node Feature Discovery and the NVIDIA GPU Operator (from
    `variants/hub/values-group-one.yaml`), and an imperative job adds the GPU worker for that cloud (from the cloud's
    file).
-4. The spoke builds the server image from `inference-server/` (about 17 minutes on the pattern's single-cluster AWS
-   runs), and the server pod starts on the GPU node, downloads the model and turns Ready.
+4. The spoke builds the server image from `inference-server/` (19.5 to 25 minutes on the
+   [live runs](#where-this-has-run), including the wait for its key), and the server pod starts on the GPU node,
+   downloads the model and turns Ready.
 
 ## What is in this repository
 
-Everything from Multicloud GitOps is kept as it is, except the single-cluster `standalone` variant, which would not
-run the server. Added or changed:
+Everything from Multicloud GitOps is kept as it is, except the single-cluster `standalone` variant and its test,
+which would not run the server, and two workflows that run only in the validatedpatterns organization
+(`.github/workflows/sync-rhdp-branch.yml` and `.github/workflows/update-metadata.yml`). Added or changed:
 
 - `variants/hub/values-group-one.yaml`: the spoke group, now with the `vllm-inference` namespace and the
   `ray-serve-llm` app, and Node Feature Discovery and the NVIDIA GPU Operator (namespaces, subscriptions, and the
@@ -64,20 +67,25 @@ run the server. Added or changed:
   loads the one for the spoke's cloud, after `values-group-one.yaml`. Files under `overrides/` cannot do this: on a
   spoke they reach the apps only, never the clustergroup chart that creates namespaces, subscriptions, apps and jobs.
 - `values-global.yaml`: the pattern name and the server's settings (`gpuOperators`, `model`, `scaleOut`).
+- `pattern-metadata.yaml`: this pattern's name, description and URLs, the sandbox tier, its owner, the GPU worker per
+  spoke, `hypershift_support: false`, and the `hub` variant only.
 - `values-secret.yaml.template`: the `hfmodel` secret, under the `global` prefix so that every spoke can read it,
   and, commented out, the deploy key of a private fork ([Installing from a private fork](#installing-from-a-private-fork)).
 - `charts/all/ray-serve-llm`, `charts/all/nfd-config`, `charts/all/nvidia-gpu-config` and `inference-server/`:
   copied from [vllm-ray-inference-server](https://github.com/eugo-inc/vllm-ray-inference-server) at commit
-  `9807772`. The server reads its token from `secret/data/global/hfmodel` here, and the rebuild-on-commit job of the
-  single-cluster pattern is not included.
-- `ansible/create-gpu-machineset.yaml`: the GPU machine job on Google Cloud and Azure spokes. AWS spokes use the
-  framework's `create_machineset` job, which writes AWS MachineSets only, so this playbook does the same on the other
-  two clouds: it copies the spoke's first worker MachineSet and applies a GPU version of it, with the GPU taint and
-  label. The machine type per cloud is in `ansible/vars/gpu-machineset.yaml`.
+  `9807772`. The server reads its token from `secret/data/global/hfmodel` here; the rebuild-on-commit job of the
+  single-cluster pattern and its RBAC are not included; the GPU Operator tolerates any `nvidia.com/gpu` taint; and
+  comments that name files of that repository say so.
+- `ansible/create-gpu-machineset.yaml` and `ansible/tasks/`: the GPU machine job on Google Cloud and Azure spokes. AWS
+  spokes use the framework's `create_machineset` job, which writes AWS MachineSets only, so this playbook does the
+  same on the other two clouds: it copies one of the spoke's worker MachineSets (the first listed, or the first in the
+  zones you choose) and applies a GPU version of it, with the GPU taint and label. The machine type and the zones per
+  cloud are in `ansible/vars/gpu-machineset.yaml`.
 - `overrides/values-GCP.yaml`: on Google Cloud, the server's volumes use the StorageClass `ssd-csi` instead of the
   cluster's default (see [Prerequisites](#prerequisites)).
-- `scripts/render-charts.sh`, `tests/run-offline.sh`, `tests/test_spoke.py` and `tests/ansible/`: the offline checks
-  ([Local checks](#local-checks)).
+- `scripts/render-charts.sh`, `tests/run-offline.sh`, `tests/lint.sh`, `tests/test_spoke.py` and `tests/ansible/`: the
+  offline checks ([Local checks](#local-checks)); `.gitignore` leaves out their output.
+- `.ansible-lint` and `.github/linters/`: settings for the repository's lint workflows.
 
 ## Prerequisites
 
@@ -91,22 +99,34 @@ run the server. Added or changed:
     attach the default class's pd-standard disks to the `g2-standard-8` GPU worker. On a Google Cloud Dedicated
     region, where OpenShift creates only `hyperdisk-balanced`, set a class of your own in that file;
   - an untainted x86_64 worker for the image build, since a BuildConfig cannot tolerate the GPU taint;
-  - for the GPU machine job: an installer-provisioned cluster on Google Cloud, Azure or AWS. On AWS, a cluster
-    installed into existing subnets is not supported by the framework's job; delete
-    `variants/hub/values-AWS-group-one.yaml` in your fork there.
-- **Cloud capacity for the GPU machine:**
+  - outbound internet access: to github.com (or your Git host), nvcr.io, pypi.org and files.pythonhosted.org for the
+    image build, and to huggingface.co for the model. The server pod gets no proxy settings, so a spoke that reaches
+    the internet only through a proxy is not supported;
+  - for the GPU machine job: an installer-provisioned cluster on Google Cloud, Azure or AWS. On AWS the framework's
+    job copies the first MachineSet listed by name, whatever its role or zone, and has no zone setting. A cluster
+    installed into existing subnets, or with edge (Local Zone or Wavelength) or infra MachineSets, whose names sort
+    before the worker ones, is not supported there; delete `variants/hub/values-AWS-group-one.yaml` in your fork;
+  - or, without the job (a cloud's file deleted, or another platform), a GPU worker of your own: x86_64, with an
+    NVIDIA GPU, and either no taint or a `NoSchedule` taint with the key `nvidia.com/gpu` (any value). The GPU
+    Operator's driver and device plugin, and the server, tolerate only that key.
+- **Cloud capacity for the GPU machine,** per GPU spoke. Quotas belong to the AWS account, Google Cloud project or
+  Azure subscription, per region, so spokes that share one add up (for example 16 vCPUs for two AWS spokes in
+  `us-east-1`):
   - AWS: quota for "Running On-Demand G and VT instances" of at least 8 vCPUs in the spoke's region (AWS's default
-    is 0), and `g6.2xlarge` offered in the zone of the spoke's first worker MachineSet.
-  - Google Cloud: quota for `NVIDIA_L4_GPUS` of at least 1 in the spoke's region, and `g2-standard-8` offered in the
-    zone of the spoke's first worker MachineSet (for example `us-central1-a`, `-b` or `-c`).
+    is 0), and `g6.2xlarge` offered in the zone of the first MachineSet listed.
+  - Google Cloud: quota for `NVIDIA_L4_GPUS` of at least 1 in the spoke's region and for the project-wide "GPUs (all
+    regions)" (`GPUS_ALL_REGIONS`) of at least 1, and `g2-standard-8` offered in the zone of the spoke's first worker
+    MachineSet (for example `us-central1-a`, `-b` or `-c`). Not every zone of a region offers it; where the first
+    zone does not, list zones that do under `zones` for `GCP` in `ansible/vars/gpu-machineset.yaml` in your fork.
   - Azure: quota for "Standard NCASv3_T4 Family vCPUs" of at least 8 in the spoke's region, and
-    `Standard_NC8as_T4_v3` offered in the zone of the spoke's first worker MachineSet. To run the GPU machine as a
+    `Standard_NC8as_T4_v3` offered in the zone of the spoke's first worker MachineSet, or in one of the zones listed
+    under `zones` for `Azure` in `ansible/vars/gpu-machineset.yaml`. To run the GPU machine as a
     Spot VM instead, set `spot: true` under `Azure` in `ansible/vars/gpu-machineset.yaml` in your fork before the
     machine is created. A Spot VM needs at least 8 vCPUs of the region's Spot vCPU quota, one pool shared by every VM
     family, instead of the T4 family quota, and Azure can evict it at any time. If the job already created a GPU
     machine (for example one that failed for lack of T4 quota), delete that Machine after the change so a Spot one
     is created.
-- **On your workstation:** podman 4.3 or newer, git, and `oc` logged in to the hub.
+- **On your workstation:** Podman 4.3 or newer, Git, and `oc` logged in to the hub.
 - **A fork of this repository**, cloned, with your branch pushed and an upstream set. Argo CD on the hub and on
   every spoke deploys what is in your fork on GitHub, not the files on your disk.
 
@@ -127,10 +147,12 @@ The server runs on x86_64 GPU nodes by default (`arch: amd64` in `charts/all/ray
    `values-secret.yaml.template` to `~/.config/validated-patterns/values-secret-multicloud-gitops-vllm.yaml` and put
    your `hf_...` token in the `hftoken` field. Never commit a filled-in secrets file.
 4. Log in to the hub and install:
+
    ```sh
    oc login --token=<token> --server=<hub-api-url>
    ./pattern.sh make install
    ```
+
 5. Import each spoke into ACM with the label `clusterGroup=group-one`, in one of the ways the
    [Multicloud GitOps docs](https://validatedpatterns.io/patterns/multicloud-gitops/mcg-managed-cluster/) describe:
    the ACM console, the `cm` or `clusteradm` tools, or the auto-import of `overrides/values-imported-clusters.yaml`.
@@ -156,23 +178,29 @@ Steps:
 
 1. Make a key without a passphrase, and add its public half to your fork as a deploy key. Deploy keys are read-only
    unless you allow writes. Then save GitHub's host keys:
+
    ```sh
    ssh-keygen -t ed25519 -N '' -C multicloud-gitops-vllm-deploy -f ~/.ssh/multicloud-gitops-vllm-deploy-key
    gh repo deploy-key add ~/.ssh/multicloud-gitops-vllm-deploy-key.pub --title multicloud-gitops-vllm-deploy \
      -R <your-org>/multicloud-gitops-vllm
    gh api meta --jq '.ssh_keys[] | "github.com " + .' > ~/.ssh/github-known-hosts
    ```
+
 2. Copy `values-secret.yaml.template` to
    `~/.config/validated-patterns/values-secret-multicloud-gitops-vllm.yaml`, and uncomment `bootstrap_secrets` and the
    `private-repo-key` secret in the copy. Set `url` to your fork's SSH URL, `git@github.com:<your-org>/multicloud-gitops-vllm.git`.
 3. Point your clone's remote at that same URL, so that the install sends the clusters the SSH URL:
+
    ```sh
    git remote set-url origin git@github.com:<your-org>/multicloud-gitops-vllm.git
    ```
+
 4. Install with the Secret's name and namespace:
+
    ```sh
    ./pattern.sh make TOKEN_SECRET=private-repo TOKEN_NAMESPACE=openshift-operators install
    ```
+
    The install first checks that your branch exists on the remote, from inside the utility container. If that
    container has no SSH access to GitHub, add `DISABLE_VALIDATE_ORIGIN=true` after running the same check yourself:
    `git ls-remote --exit-code --heads origin <branch>`.
@@ -243,36 +271,76 @@ that ClusterPolicy's `devicePlugin.config`.
 
 In your fork, delete the file for that cloud, `variants/hub/values-<GCP, Azure or AWS>-group-one.yaml`, push, and
 wait for the spokes to sync. This turns the job off on every spoke of that cloud. Then, on each of those spokes,
-delete the MachineSet named `<infrastructure-name>-nvidia-gpu-<zone>`:
+delete the GPU MachineSet. Its name is `<infrastructure-name>-nvidia-gpu-<zone>`, where `<zone>` is the zone's letter
+on Google Cloud (`a`), the location and zone number on Azure (`eastus1`), and the full zone on AWS (`us-east-1a`):
 
 ```sh
-oc get machinesets -n openshift-machine-api
-oc delete machineset <infrastructure-name>-nvidia-gpu-<zone> -n openshift-machine-api
+oc get machinesets -n openshift-machine-api | grep nvidia-gpu
+oc delete machineset <name from the line above> -n openshift-machine-api
 ```
 
 Without the first step the job creates the machine again within 10 minutes. Removing the spoke from ACM or
 uninstalling the pattern does not delete the MachineSet.
 
+To remove it from one spoke that leaves the hub but keeps running, delete that spoke's clustergroup app first, which
+stops the job and removes everything else the pattern deployed there, then delete the GPU MachineSet:
+
+```sh
+oc delete application.argoproj.io multicloud-gitops-vllm-group-one -n <argo-namespace>   # vp-gitops, or openshift-gitops
+```
+
+To pause the machine instead, scale the GPU MachineSet to 0. On Google Cloud and Azure the job sets the replica count
+only when it creates the MachineSet, so the 0 stays. On AWS the framework's job sets it back to 1 within 10 minutes.
+
+## When the GPU machine does not start
+
+The server pod stays Pending until the GPU node is ready, which took 6.5 to 10 minutes from the GPU MachineSet's
+creation on the [live runs](#where-this-has-run). If no GPU node comes up, look at the GPU Machine on the spoke:
+
+```sh
+oc get machines -n openshift-machine-api | grep nvidia-gpu
+oc get machine <name from the line above> -n openshift-machine-api -o jsonpath='{.status.errorMessage}{"\n"}'
+```
+
+- No quota, or no capacity at that moment: raise the quota or wait, then delete the Machine. The MachineSet creates a
+  new one.
+- The zone does not offer the machine type: on Google Cloud or Azure, list zones that do under `zones` for that cloud
+  in `ansible/vars/gpu-machineset.yaml` in your fork, push, and delete the GPU MachineSet. On its next run, within 10
+  minutes, the job creates one in the first listed zone that has a worker MachineSet. While a GPU MachineSet of
+  another zone is there, the job leaves it as it is and creates no second one. On AWS the job has no zone setting.
+- No GPU MachineSet at all: read the log of the `create-gpu-machineset` container of the newest imperative job
+  (namespace `imperative`). The job says there when the cluster has no MachineSet to copy, or none in the zones you
+  listed. With a private fork, also see the `git-init` note in
+  [Installing from a private fork](#installing-from-a-private-fork).
+
 ## Local checks
 
-`tests/run-offline.sh` runs every check that needs no cluster, in the Validated Patterns utility container (it needs
-docker or podman and access to charts.validatedpatterns.io):
+`tests/run-offline.sh` runs every check that needs no cluster, in the Validated Patterns utility container and the
+linters' own images (it needs Docker or Podman, and access to charts.validatedpatterns.io, quay.io, PyPI, docker.io,
+ghcr.io and raw.githubusercontent.com):
 
 - renders the hub as the patterns operator feeds it, and a `group-one` spoke on Google Cloud, Azure and AWS exactly as
   the hub's ACM policy feeds it: `scripts/argo_app_args.py` reads the value files and parameters from the rendered
   policy and fills in the spoke's platform, version and name. Also a spoke on a platform with no GPU machine file, a
   fork without the Google Cloud file, a fork that reuses the spokes' GPU operators, and each spoke app as the
   spoke's clustergroup chart hands it to Argo CD; then the install from a private fork: the Pattern object
-  `make install` creates, the hub, spokes on all three clouds, the ACM policies and the server's chart. The renders
-  use clustergroup 0.9.62: the clusters pull the newest chart in the `0.9.*` range that `values-global.yaml` asks
-  for, and that was 0.9.62 on December 17, 2026. The script warns when a newer one is out;
+  `make install` creates, the hub, spokes on all three clouds, the ACM policies and the server's chart; and the server
+  chart with keda scale-out and a shared compile cache, and GPU time-slicing, which are off by default. The renders
+  use clustergroup 0.9.62 and acm 0.2.13: the clusters pull the newest chart in the `0.9.*` range that
+  `values-global.yaml` asks for and the `0.2.*` range of `variants/hub/values-hub.yaml`, and those were 0.9.62 and
+  0.2.13 on December 17, 2026. The script warns when a newer one is out;
 - checks those renders (`tests/test_spoke.py`): the hub runs no GPU and no server, the policies target
   `clusterGroup=group-one`, each spoke gets the GPU operators and its cloud's GPU machine job, the server reads the
   token under `global` and builds from this repository, and on Google Cloud its volumes use `ssd-csi`; for a private
   fork, that each of the four clones above gets the key, and that the secrets template and the server chart name the
-  same Vault secret;
-- syntax-checks the GPU playbook and tests its Google Cloud and Azure MachineSet templates against sample
-  MachineSets (`tests/ansible/`).
+  same Vault secret; that the GPU Operator tolerates every `nvidia.com/gpu` taint the server does; that the server's
+  own code accepts the config the chart renders; and that the charts refuse each bad setting they check;
+- syntax-checks the GPU playbook and runs its MachineSet choice and its Google Cloud and Azure templates against
+  sample MachineSets (`tests/ansible/`): zones, an existing GPU MachineSet, Spot sources, the longest names, and the
+  two cases where the job stops with a message (in the output, those two show as failed tasks that are rescued);
+- runs the checks of the repository's lint workflows at their pinned versions (`tests/lint.sh`): ansible-lint,
+  black, flake8, ruff, mypy, hadolint, markdownlint and the clustergroup schema check, plus a byte-compile of the
+  Python files. Super linter's other checks (textlint, gitleaks, trivy, zizmor, actionlint and more) do not run here.
 
 ## Where this has run
 
@@ -288,7 +356,7 @@ server on each GPU spoke with no hand steps? They were not speed tests.
   as a Spot VM.
 
 | | Hub (one per run) | Google Cloud spoke | AWS spoke | Azure spoke |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Region | Google Cloud `us-central1` | Google Cloud `us-central1` | AWS `us-east-1` | Azure `eastus` |
 | OpenShift | 4.22.25 | 4.22.25 | 4.22.18 | 4.22.25 |
 | Nodes | 3 x `n2-standard-16` (compact) | 3 x `n2-standard-8` (compact) | 3 x `m5.2xlarge` (compact) | 3 x `Standard_D8s_v4` (compact) |
@@ -316,7 +384,7 @@ On each spoke, all of the following was checked. No setup step was done by hand 
 Timings (minutes, from the clusters' own timestamps):
 
 | Step | Google Cloud spoke | AWS spoke | Azure spoke |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Create the spoke cluster (`openshift-install`) | 40 | 40 | 37 |
 | Join the hub | 0.2 | 0.2 | 0.3 |
 | Join to the GPU operators installed | 5 | 3 | 4 |
@@ -339,6 +407,9 @@ Not checked yet:
 - A hub on AWS or Azure, a GPU other than the L4 and the T4, and more than one GPU per spoke.
 - The install from a public repository (`make install` without a deploy key). Only the private-fork path ran.
 - Speed, load, long runs, upgrades, and models other than `qwen2.5-0.5b-instruct`.
+- The GPU job's changes made after run 2, on a cluster: the `zones` setting, the shorter Google Cloud MachineSet name,
+  keeping a replica count set by hand, and leaving a GPU MachineSet of another name alone. They ran only in the
+  offline tests ([Local checks](#local-checks)).
 
 ## Support
 
