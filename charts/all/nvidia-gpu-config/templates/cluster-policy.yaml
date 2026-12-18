@@ -3,8 +3,8 @@
 # (charts/nvidia-config/templates/config.yaml). Added: the SkipDryRunOnMissingResource
 # sync option, so Argo CD can sync this before the GPU Operator has installed its CRD.
 # daemonsets.tolerations matches the taint the GPU MachineSet puts on its node
-# (overrides/values-gpu-machineset-create-AWS.yaml); without it the driver and device
-# plugin never run there.
+# (variants/hub/values-<AWS, GCP or Azure>-group-one.yaml); without it the driver and
+# device plugin never run there.
 apiVersion: nvidia.com/v1
 kind: ClusterPolicy
 metadata:

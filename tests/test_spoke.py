@@ -4,6 +4,7 @@ Run tests/run-offline.sh, which renders first and then runs these inside the Val
 Patterns utility container (it has helm, yq, ansible, PyYAML and pytest).
 """
 
+import fnmatch
 import os
 from pathlib import Path
 
@@ -47,14 +48,39 @@ GPU_OBJECTS = {
 }
 
 
+# The group-one spokes render-charts.sh renders from the hub's ACM policy, with their platform
+# (Infrastructure spec.platformSpec.type).
+SPOKES = {
+    "spoke-aws": "AWS",
+    "spoke-gcp": "GCP",
+    "spoke-azure": "Azure",
+    "spoke-aws-private": "AWS",
+    "spoke-gcp-private": "GCP",
+    "spoke-azure-private": "Azure",
+}
+PLATFORMS = ["AWS", "GCP", "Azure"]
+# The GPU machine job's playbook per cloud (variants/hub/values-<Platform>-group-one.yaml).
+GPU_PLAYBOOK = {
+    "AWS": "rhvp.cluster_utils.create_machineset",
+    "GCP": "ansible/create-gpu-machineset.yaml",
+    "Azure": "ansible/create-gpu-machineset.yaml",
+}
+
+
 def kinds_names(ds):
     return {(d["kind"], d["metadata"]["name"]) for d in ds}
 
 
+def app_helm(app):
+    """The helm block of an Argo CD Application, single- or multi-source."""
+    sources = app["spec"].get("sources") or [app["spec"]["source"]]
+    (helm,) = [s["helm"] for s in sources if "helm" in s]
+    return helm
+
+
 def app_params(app):
     """Helm parameters of an Argo CD Application, single- or multi-source."""
-    sources = app["spec"].get("sources") or [app["spec"]["source"]]
-    return {p["name"]: p["value"] for s in sources for p in s.get("helm", {}).get("parameters", [])}
+    return {p["name"]: p["value"] for p in app_helm(app).get("parameters", [])}
 
 
 # The private-repository install (scripts/render-charts.sh, repo_mode private): the names
@@ -68,15 +94,35 @@ VP_ARGO_NAMESPACE = "vp-gitops"  # global.vpArgoNamespace in the renders
 
 # ---- the hub ------------------------------------------------------------------------------
 
+HUBS = ["hub", "hub-gcp", "hub-private"]
 
-def test_hub_runs_no_gpu_and_no_server():
-    ds = docs("clustergroup/hub.yaml")
+
+@pytest.mark.parametrize("case", HUBS)
+def test_hub_runs_no_gpu_and_no_server(case):
+    ds = docs(f"clustergroup/{case}.yaml")
     names = kinds_names(ds)
     assert ("Application", "acm") in names
     assert ("Application", "vault") in names
     assert ("Application", "ray-serve-llm") not in names
     assert not (GPU_OBJECTS & names)
     assert set(imperative_jobs(ds)) == {"hello-world"}
+
+
+@pytest.mark.parametrize("case", HUBS)
+def test_hub_loads_no_group_one_file(case):
+    # The operator gives the hub variants/hub/values-{hub,<Platform>,<Platform>-hub,...}.yaml;
+    # the group-one files, the per-cloud GPU machine files included, reach spokes only.
+    files = (RENDER / "clustergroup" / f"{case}.valuefiles").read_text().split()
+    assert files[:2] == ["values-global.yaml", "variants/hub/values-hub.yaml"]
+    assert not [f for f in files if "group-one" in f]
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_no_platform_file_in_the_hub_folder(platform):
+    # variants/hub/values-<Platform>.yaml would reach the hub too (the operator lists it), and
+    # every spoke of every group on that platform (the ACM policy lists it): the GPU machine
+    # files are keyed on the group, values-<Platform>-group-one.yaml.
+    assert not (REPO / "variants" / "hub" / f"values-{platform}.yaml").exists()
 
 
 def test_hub_policies_target_group_one():
@@ -94,10 +140,39 @@ def test_name_length_limit():
         assert len(pattern) + 2 * len(group) < 47, group
 
 
+def test_renders_use_a_chart_the_clusters_can_pull():
+    # values-global.yaml asks for a version range ("0.9.*"); the clusters pull the newest
+    # chart in it, and render-charts.sh warns when its pin is older than that.
+    versions = yaml.safe_load((RENDER / "clustergroup-version.yaml").read_text())
+    assert versions["range"] == values("values-global.yaml")["main"]["multiSourceConfig"]["clusterGroupChartVersion"]
+    assert fnmatch.fnmatch(versions["rendered"], versions["range"])
+    assert fnmatch.fnmatch(versions["newest"], versions["range"])
+
+
 # ---- the spokes ---------------------------------------------------------------------------
+# A spoke's clustergroup app is made by the hub's ACM policy, not by the operator: it gets the
+# value files the acm chart lists (values-global.yaml, variants/hub/values-group-one.yaml and
+# files keyed on the spoke's platform, version and name under variants/hub/), and never the
+# group's clusterGroup.sharedValueFiles. render-charts.sh renders the spokes from that policy.
 
 
-@pytest.mark.parametrize("case", ["spoke-aws", "spoke-gcp", "spoke-azure", "spoke-none"])
+@pytest.mark.parametrize("case", SPOKES)
+def test_spoke_files_come_from_the_acm_policy(case):
+    platform = SPOKES[case]
+    listed = (RENDER / "clustergroup" / f"{case}.listed").read_text().split()
+    assert listed[:2] == ["values-global.yaml", "variants/hub/values-group-one.yaml"]
+    assert f"variants/hub/values-{platform}-group-one.yaml" in listed
+    assert all(f.startswith("variants/hub/") for f in listed[1:])
+    assert not [f for f in listed if f.startswith("overrides/")]
+    used = (RENDER / "clustergroup" / f"{case}.valuefiles").read_text().split()
+    assert used == [
+        "values-global.yaml",
+        "variants/hub/values-group-one.yaml",
+        f"variants/hub/values-{platform}-group-one.yaml",
+    ]
+
+
+@pytest.mark.parametrize("case", [*SPOKES, "spoke-baremetal", "spoke-gcp-nomachine"])
 def test_spoke_gets_server_and_gpu_operators(case):
     ds = docs(f"clustergroup/{case}.yaml")
     names = kinds_names(ds)
@@ -110,43 +185,61 @@ def test_spoke_gets_server_and_gpu_operators(case):
     assert ("Application", "acm") not in names
 
 
+def test_gpu_operator_namespace_is_scraped_by_cluster_monitoring():
+    ns = by_kind(docs("clustergroup/spoke-gcp.yaml"), "Namespace")["nvidia-gpu-operator"]
+    assert ns["metadata"]["labels"]["openshift.io/cluster-monitoring"] == "true"
+
+
 def test_spoke_reuse_installs_no_gpu_operator():
+    # A fork that deleted the GPU operator blocks of variants/hub/values-group-one.yaml.
     ds = docs("clustergroup/spoke-reuse.yaml")
     names = kinds_names(ds)
     assert ("Application", "ray-serve-llm") in names
     assert not (GPU_OBJECTS & names)
+    # The server chart accepts global.gpuOperators: reuse.
+    assert ("Deployment", "ray-serve-llm") in kinds_names(docs("charts/ray-serve-llm-AWS-reuse.yaml"))
 
 
-@pytest.mark.parametrize(
-    "case, playbook",
-    [
-        ("spoke-aws", "rhvp.cluster_utils.create_machineset"),
-        ("spoke-gcp", "ansible/create-gpu-machineset.yaml"),
-        ("spoke-azure", "ansible/create-gpu-machineset.yaml"),
-        ("spoke-reuse", "rhvp.cluster_utils.create_machineset"),
-    ],
-)
-def test_gpu_machine_job_per_cloud(case, playbook):
+def test_gpu_operators_switch_matches_the_group_file():
+    # global.gpuOperators no longer picks a file: it says what variants/hub/values-group-one.yaml
+    # holds, and the server and nvidia-gpu-config charts read it.
+    group = values("variants/hub/values-group-one.yaml")["clusterGroup"]
+    assert values("values-global.yaml")["global"]["gpuOperators"] == "install"
+    assert {"openshift-nfd", "nvidia-gpu-operator"} <= set(group["namespaces"])
+    assert {"nfd", "nvidia"} <= set(group["subscriptions"])
+    assert {"nfd-config", "nvidia-gpu-config"} <= set(group["applications"])
+    # Nothing reads a GPU machine switch any more: the per-cloud files decide.
+    assert "gpuMachineSet" not in values("values-global.yaml")["global"]
+
+
+@pytest.mark.parametrize("case", [*SPOKES, "spoke-reuse"])
+def test_gpu_machine_job_per_cloud(case):
+    platform = SPOKES.get(case, "AWS")
     jobs = imperative_jobs(docs(f"clustergroup/{case}.yaml"))
     assert list(jobs) == ["hello-world", "create-gpu-machineset"]
-    assert playbook in jobs["create-gpu-machineset"]["command"]
+    assert GPU_PLAYBOOK[platform] in jobs["create-gpu-machineset"]["command"]
 
 
-@pytest.mark.parametrize("case", ["spoke-none"])
+@pytest.mark.parametrize("case", ["spoke-baremetal", "spoke-gcp-nomachine"])
 def test_no_gpu_machine_job(case):
-    assert list(imperative_jobs(docs(f"clustergroup/{case}.yaml"))) == ["hello-world"]
+    # No file for the platform (BareMetal), or a fork that deleted it: no job, and the
+    # imperative job keeps the framework's read-only role.
+    ds = docs(f"clustergroup/{case}.yaml")
+    assert list(imperative_jobs(ds)) == ["hello-world"]
+    role = by_kind(ds, "ClusterRole")["imperative-cluster-role"]
+    assert not any("machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"])
 
 
-@pytest.mark.parametrize("case", ["spoke-aws", "spoke-gcp", "spoke-azure"])
+@pytest.mark.parametrize("case", SPOKES)
 def test_imperative_role_can_write_machinesets(case):
     role = by_kind(docs(f"clustergroup/{case}.yaml"), "ClusterRole")["imperative-cluster-role"]
     assert any("machinesets" in r["resources"] and "*" in r["verbs"] for r in role["rules"])
 
 
-@pytest.mark.parametrize("case", ["spoke-aws", "spoke-gcp"])
+@pytest.mark.parametrize("case", SPOKES)
 def test_server_app_overrides(case):
     app = by_kind(docs(f"clustergroup/{case}.yaml"), "Application")["ray-serve-llm"]
-    params = {p["name"]: p["value"] for p in app["spec"]["source"]["helm"]["parameters"]}
+    params = app_params(app)
     assert params["hfmodel.key"] == "secret/data/global/hfmodel"
     assert params["rebuildOnCommit.enabled"] == "false"
     assert app["spec"]["syncPolicy"]["automated"] == {}
@@ -219,13 +312,15 @@ def test_other_clouds_keep_the_default_class(platform):
         assert "storageClassName" not in pvc["spec"], name
 
 
-@pytest.mark.parametrize("case, platform", [("spoke-gcp", "GCP"), ("spoke-aws", "AWS"), ("spoke-azure", "Azure")])
-def test_server_app_loads_the_platform_file(case, platform):
-    # The spoke's Argo CD gives the server app this cluster's /overrides/values-<platform>.yaml
-    # (a missing file is skipped: ignoreMissingValueFiles). Only the Google Cloud one sets the
-    # server's volumes; values-AWS.yaml is upstream's, all comments.
+@pytest.mark.parametrize("case", SPOKES)
+def test_server_app_loads_the_platform_file(case):
+    # The spoke's clustergroup chart gives the server app this cluster's
+    # /overrides/values-<platform>.yaml through the group's sharedValueFiles (a missing file is
+    # skipped: ignoreMissingValueFiles). Only the Google Cloud one sets the server's volumes;
+    # values-AWS.yaml is upstream's, all comments.
+    platform = SPOKES[case]
     app = by_kind(docs(f"clustergroup/{case}.yaml"), "Application")["ray-serve-llm"]
-    helm = app["spec"]["source"]["helm"]
+    helm = app_helm(app)
     assert f"/overrides/values-{platform}.yaml" in helm["valueFiles"]
     assert helm["ignoreMissingValueFiles"] is True
     path = REPO / "overrides" / f"values-{platform}.yaml"
@@ -233,18 +328,13 @@ def test_server_app_loads_the_platform_file(case, platform):
     assert ("modelStorage" in sets) == (platform == "GCP")
 
 
-def test_gcp_file_sets_only_server_volumes():
-    # Every app on a Google Cloud cluster loads the file, the hub's included, and on the hub
-    # the operator gives it to the clustergroup chart too: it must not change the hub.
-    assert values("overrides/values-GCP.yaml") == {
-        "modelStorage": {"storageClassName": GCP_DISK_CLASS},
-        "compileCache": {"storageClassName": GCP_DISK_CLASS},
-    }
-
-
-def test_gcp_hub_renders_like_the_aws_hub():
-    assert kinds_names(docs("clustergroup/hub-gcp.yaml")) == kinds_names(docs("clustergroup/hub.yaml"))
-    assert "overrides/values-GCP.yaml" in (RENDER / "clustergroup" / "hub-gcp.valuefiles").read_text().split()
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_overrides_platform_file_sets_no_cluster_group(platform):
+    # On a spoke, overrides/ reaches only the apps, never the clustergroup chart: clusterGroup
+    # keys there would do nothing on a spoke (and would change the hub).
+    path = REPO / "overrides" / f"values-{platform}.yaml"
+    sets = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
+    assert "clusterGroup" not in sets
 
 
 def test_build_source_is_in_this_repo():
@@ -269,12 +359,13 @@ def test_secret_template_token_is_global():
 # ---- the override files stay in step ---------------------------------------------------------
 
 
-def test_gpu_overrides_restate_group_jobs():
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_gpu_machine_files_restate_group_jobs(platform):
+    # imperative.jobs is a list, and a later values file replaces it whole.
     group_jobs = values("variants/hub/values-group-one.yaml")["clusterGroup"]["imperative"]["jobs"]
-    for cloud in ("AWS", "GCP", "Azure"):
-        jobs = values(f"overrides/values-gpu-machineset-create-{cloud}.yaml")["clusterGroup"]["imperative"]["jobs"]
-        assert jobs[: len(group_jobs)] == group_jobs, cloud
-        assert jobs[-1]["name"] == "create-gpu-machineset"
+    jobs = values(f"variants/hub/values-{platform}-group-one.yaml")["clusterGroup"]["imperative"]["jobs"]
+    assert jobs[: len(group_jobs)] == group_jobs
+    assert [j["name"] for j in jobs[len(group_jobs) :]] == ["create-gpu-machineset"]
 
 
 # ---- a private repository (README, "Installing from a private fork") -------------------------
@@ -346,10 +437,14 @@ def test_private_policies_copy_repo_secret_to_spokes():
     assert params["global.repoURL"].startswith("git@github.com:")
 
 
-def test_private_imperative_job_clones_with_the_repo_secret():
+PRIVATE_SPOKES = [c for c in SPOKES if c.endswith("-private")]
+
+
+@pytest.mark.parametrize("case", PRIVATE_SPOKES)
+def test_private_imperative_job_clones_with_the_repo_secret(case):
     # (3) git-init reads the framework's copy in Argo CD's namespace; with an sshPrivateKey
     # field it clones the SSH URL with that key.
-    ds = docs("clustergroup/spoke-gcp-private.yaml")
+    ds = docs(f"clustergroup/{case}.yaml")
     cronjob = by_kind(ds, "CronJob")["imperative-cronjob"]
     spec = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     (git_init,) = [c for c in spec["initContainers"] if c["name"] == "git-init"]
@@ -359,8 +454,9 @@ def test_private_imperative_job_clones_with_the_repo_secret():
     assert "git@github.com:example/multicloud-gitops-vllm.git" in script
 
 
-def test_private_spoke_server_app_gets_private_repo():
-    app = by_kind(docs("clustergroup/spoke-gcp-private.yaml"), "Application")["ray-serve-llm"]
+@pytest.mark.parametrize("case", PRIVATE_SPOKES)
+def test_private_spoke_server_app_gets_private_repo(case):
+    app = by_kind(docs(f"clustergroup/{case}.yaml"), "Application")["ray-serve-llm"]
     params = app_params(app)
     assert params["global.privateRepo"] == "true"
     assert params["global.repoURL"].startswith("git@github.com:")

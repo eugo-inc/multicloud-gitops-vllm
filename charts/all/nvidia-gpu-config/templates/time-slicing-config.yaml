@@ -1,7 +1,7 @@
 {{- if .Values.timeSlicing.enabled }}
-{{- /* With global.gpuOperators reuse the cluster renders no app for this chart (the app is in
-       overrides/values-gpu-operators-install.yaml), so time-slicing would silently not happen;
-       scripts/pattern_settings.py refuses the same with the same message. */}}
+{{- /* global.gpuOperators reuse says the fork deleted the GPU operator blocks of
+       variants/hub/values-group-one.yaml, this chart's app among them, so time-slicing would
+       silently not happen: refused here, in case the app is still listed. */}}
 {{- if eq (toString .Values.global.gpuOperators) "reuse" }}
 {{- fail "timeSlicing.enabled needs global.gpuOperators install: with reuse the pattern creates no ClusterPolicy and does not change the cluster's own, so set up time-slicing in that ClusterPolicy's devicePlugin.config instead" }}
 {{- end }}

@@ -1,5 +1,10 @@
-# Included through clusterGroup.sharedValueFiles in variants/hub/values-group-one.yaml
-# only on a group-one spoke that runs on Google Cloud, with global.gpuMachineSet: create.
+# Loaded only by the clustergroup app of a group-one spoke that runs on Google Cloud: the hub's
+# ACM policy (acm chart, acm.app.policies.multisourcevaluefiles) lists
+# variants/hub/values-<platform>-group-one.yaml, and the spoke fills in <platform> from its
+# Infrastructure object (spec.platformSpec.type: AWS, GCP or Azure). The hub never loads it:
+# the operator gives the hub values-<platform>-hub.yaml instead. Files under overrides/ do
+# not work for this, because a spoke's clustergroup app never gets the group's
+# sharedValueFiles; only its apps do.
 #
 # What it does: an imperative job runs ansible/create-gpu-machineset.yaml, which
 # applies one MachineSet with one g2-standard-8 worker (one NVIDIA L4 GPU), tainted
@@ -7,9 +12,10 @@
 # Google Cloud bills that machine by the hour while it runs. The playbook says what the
 # project needs (L4 quota, a zone with g2 machines).
 #
-# To remove the GPU machine: set global.gpuMachineSet: none, push, wait for the sync,
-# then delete the MachineSet named <infrastructure-name>-nvidia-gpu-<zone> in
-# openshift-machine-api.
+# To turn the GPU machine off on every Google Cloud spoke: delete this file in your fork, push,
+# wait for the spokes to sync, then delete the MachineSet named
+# <infrastructure-name>-nvidia-gpu-<zone> in openshift-machine-api on each spoke (README,
+# "Remove the GPU machine"). Without the file, the spoke runs only the hello-world job.
 #
 # clusterGroup.imperative.jobs is a list, and a list in a later values file replaces
 # the earlier one, so this file restates group-one's hello-world job. Keep it in step

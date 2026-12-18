@@ -25,7 +25,7 @@ global:
 # Switching this on or off restarts the device plugin on every GPU node.
 # Only with global.gpuOperators install: with reuse the pattern has no ClusterPolicy,
 # and the render refuses this setting; set up time-slicing in the cluster's own
-# ClusterPolicy instead (README, "Reuse the cluster's GPU operators").
+# ClusterPolicy instead (README, "Reuse the spokes' GPU operators").
 timeSlicing:
   enabled: false
   # Shares per GPU, 2 or more.

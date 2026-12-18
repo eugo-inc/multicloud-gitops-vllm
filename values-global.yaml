@@ -10,20 +10,26 @@ global:
   # The settings below are read on the spoke clusters of group-one, where the
   # inference server runs (variants/hub/values-group-one.yaml). The hub runs
   # no GPU and no inference server.
+  #
+  # The GPU machine on each spoke has no switch here: the hub's ACM policy loads
+  # variants/hub/values-<AWS, GCP or Azure>-group-one.yaml on a spoke of that
+  # cloud, and that file adds one GPU worker, which the cloud bills by the hour:
+  #   Google Cloud g2-standard-8, one NVIDIA L4 (variants/hub/values-GCP-group-one.yaml),
+  #   Azure Standard_NC8as_T4_v3, one NVIDIA T4 (variants/hub/values-Azure-group-one.yaml),
+  #   AWS g6.2xlarge, one NVIDIA L4 (variants/hub/values-AWS-group-one.yaml).
+  # Delete a cloud's file in your fork to add no machine on that cloud's spokes, and
+  # bring your own GPU worker. Spokes on other platforms get no machine.
 
-  # GPU machine on each spoke. One of:
-  #   create - the spoke gets one GPU worker:
-  #            Google Cloud g2-standard-8, one NVIDIA L4 (overrides/values-gpu-machineset-create-GCP.yaml),
-  #            Azure Standard_NC8as_T4_v3, one NVIDIA T4 (overrides/values-gpu-machineset-create-Azure.yaml),
-  #            AWS g6.2xlarge, one NVIDIA L4 (overrides/values-gpu-machineset-create-AWS.yaml).
-  #            The cloud bills that machine by the hour while it runs.
-  #   none   - no machine is added; bring your own GPU worker node.
-  # On other platforms no machine is added, whatever this says.
-  gpuMachineSet: create
-
-  # Node Feature Discovery and the NVIDIA GPU Operator on each spoke. One of:
-  #   install - the spoke gets both operators (overrides/values-gpu-operators-install.yaml).
-  #   reuse   - the spoke already runs both; nothing is installed or changed.
+  # Whether the pattern installs Node Feature Discovery and the NVIDIA GPU Operator
+  # on the spokes. It does not pick files: the operators come from the blocks marked
+  # "GPU operators" in variants/hub/values-group-one.yaml, which every spoke loads.
+  # Keep this in step with that file:
+  #   install - the blocks are there (the default): each spoke gets both operators.
+  #   reuse   - you deleted the blocks in your fork, because the spokes already run
+  #             both operators: nothing is installed or changed. The nvidia-gpu-config
+  #             chart then refuses timeSlicing.enabled.
+  # The server chart refuses any other value
+  # (charts/all/ray-serve-llm/templates/_settings.tpl).
   gpuOperators: install
 
   # The model the server loads from Hugging Face.

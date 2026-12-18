@@ -27,9 +27,9 @@
 {{- if not (and (kindIs "string" $mode) (has $mode (list "none" "keda"))) -}}
 {{- fail (printf "global.scaleOut.mode must be none or keda; got %v" $mode) -}}
 {{- end -}}
-{{- /* global.gpuOperators picks the override file that installs the GPU operators
-       (variants/prod/values-prod.yaml, sharedValueFiles). Any other value, or none, names a
-       file that does not exist, so the install gets neither operator: refused here, in a chart
+{{- /* global.gpuOperators says whether the pattern installs the GPU operators on the spokes
+       (install: the blocks marked "GPU operators" in variants/hub/values-group-one.yaml are
+       there; reuse: a fork deleted them). Any other value is a typo: refused here, in a chart
        that always renders. No default in this chart's values.yaml, which would hide a missing key. */ -}}
 {{- $operators := .Values.global.gpuOperators -}}
 {{- if not (and (kindIs "string" $operators) (has $operators (list "install" "reuse"))) -}}

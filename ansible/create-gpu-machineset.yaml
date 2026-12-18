@@ -1,6 +1,6 @@
 ---
 # Imperative job "create-gpu-machineset" on Google Cloud and Azure spokes
-# (overrides/values-gpu-machineset-create-GCP.yaml and -Azure.yaml).
+# (variants/hub/values-GCP-group-one.yaml and values-Azure-group-one.yaml).
 #
 # The framework's own job, rhvp.cluster_utils.create_machineset, writes AWS
 # MachineSets only, so other clouds use this playbook instead. It does the same

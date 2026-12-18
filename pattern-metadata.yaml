@@ -37,8 +37,9 @@ requirements:
           replicas: 3
           type: m5.xlarge
   # Each spoke also gets one GPU worker from the pattern's imperative job
-  # (global.gpuMachineSet): Google Cloud g2-standard-8 (one NVIDIA L4), Azure
-  # Standard_NC8as_T4_v3 (one NVIDIA T4) or AWS g6.2xlarge (one NVIDIA L4).
+  # (variants/hub/values-<cloud>-group-one.yaml): Google Cloud g2-standard-8 (one
+  # NVIDIA L4), Azure Standard_NC8as_T4_v3 (one NVIDIA T4) or AWS g6.2xlarge (one
+  # NVIDIA L4).
   spoke: # optional - represents the clusters imported into ACM
     compute:
       platform:

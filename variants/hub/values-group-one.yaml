@@ -9,20 +9,59 @@ clusterGroup:
       targetNamespaces: []
     external-secrets:
     vllm-inference:
-  # Node Feature Discovery and the NVIDIA GPU Operator (namespaces,
-  # subscriptions and apps) come from overrides/values-gpu-operators-install.yaml.
+    # GPU operators (1 of 3): the namespaces of Node Feature Discovery and the NVIDIA GPU
+    # Operator, each with an OperatorGroup that targets only its own namespace (what both
+    # operators support).
+    # Every group-one spoke installs both operators. For spokes that already run both, delete
+    # the three blocks marked "GPU operators" in your fork and set global.gpuOperators: reuse
+    # in values-global.yaml (README, "Reuse the spokes' GPU operators").
+    openshift-nfd:
+    nvidia-gpu-operator:
+      # Lets the cluster's own monitoring scrape the GPU Operator's DCGM exporter
+      # (its ServiceMonitor), as NVIDIA's OpenShift guide says.
+      labels:
+        openshift.io/cluster-monitoring: "true"
   # The gitops subscription on spokes gets managed by ACM
   subscriptions:
     eso:
       name: openshift-external-secrets-operator
       namespace: external-secrets-operator
       channel: stable-v1
+    # GPU operators (2 of 3): their Subscriptions, nfd (redhat-operators, channel stable)
+    # and gpu-operator-certified (certified-operators, channel stable).
+    nfd:
+      name: nfd
+      namespace: openshift-nfd
+      channel: stable
+    nvidia:
+      name: gpu-operator-certified
+      namespace: nvidia-gpu-operator
+      source: certified-operators
+      channel: stable
   argoProjects:
     - eso
     - config-demo
     - hello-world
     - vllm-inference
+  # Application keys equal the chart folder names under charts/all/.
   applications:
+    # GPU operators (3 of 3): their settings, as apps: nfd-config (charts/all/nfd-config, a
+    # NodeFeatureDiscovery) and nvidia-gpu-config (charts/all/nvidia-gpu-config, a
+    # ClusterPolicy).
+    nfd-config:
+      name: nfd-config
+      namespace: openshift-nfd
+      path: charts/all/nfd-config
+      ignoreDifferences:
+        - group: nfd.openshift.io
+          kind: NodeFeatureDiscovery
+          jqPathExpressions:
+            - '.spec.customConfig'
+            - '.spec.topologyupdater'
+    nvidia-gpu-config:
+      name: nvidia-gpu-config
+      namespace: nvidia-gpu-operator
+      path: charts/all/nvidia-gpu-config
     openshift-external-secrets:
       name: openshift-external-secrets
       namespace: external-secrets
@@ -82,6 +121,10 @@ clusterGroup:
           limit: 20
         syncOptions:
           - RespectIgnoreDifferences=true
+  # The GPU machine: variants/hub/values-<AWS, GCP or Azure>-group-one.yaml, which the hub's
+  # ACM policy loads after this file on a spoke of that cloud, replaces imperative.jobs below
+  # with hello-world plus that cloud's create-gpu-machineset job. Keep hello-world the same
+  # in those three files.
   imperative:
     # NOTE: We *must* use lists and not hashes. As hashes lose ordering once parsed by helm
     # The default schedule is every 10 minutes: imperative.schedule
@@ -98,14 +141,12 @@ clusterGroup:
         # verbosity: "-v"
   # Explicitly mention the cluster-state based overrides we plan to use for this pattern.
   # We can use self-referential variables because the chart calls the tpl function with these variables defined
+  # On a spoke these reach the apps only (the spoke's clustergroup chart passes them on), never
+  # the clustergroup chart itself: the hub's ACM policy does not give it sharedValueFiles. So
+  # a file listed here may set app values (overrides/values-GCP.yaml sets the server's disk
+  # class), but clusterGroup keys in it do nothing on a spoke.
   sharedValueFiles:
     - '/overrides/values-{{ $.Values.global.clusterPlatform }}.yaml'
-    # The GPU machine job for this spoke's cloud (AWS or GCP), only with
-    # global.gpuMachineSet: create. A file that does not exist is skipped.
-    - '/overrides/values-gpu-machineset-{{ $.Values.global.gpuMachineSet }}-{{ $.Values.global.clusterPlatform }}.yaml'
-    # Node Feature Discovery and the NVIDIA GPU Operator, only with
-    # global.gpuOperators: install.
-    - '/overrides/values-gpu-operators-{{ $.Values.global.gpuOperators }}.yaml'
     # To mirror the "Classic" magic include structure, the clusterGroup would need all of these:
     # sharedValueFiles:
     #   - '/overrides/values-{{ $.Values.global.clusterPlatform }}.yaml'
