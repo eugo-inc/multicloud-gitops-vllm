@@ -258,7 +258,9 @@ The server runs on x86_64 GPU nodes by default (`arch: amd64` in `charts/all/ray
      pinned Hugging Face commit.
 
    Commit and push.
-3. Secrets are optional for the default model, which is not gated. For a gated model, copy
+3. Secrets are optional for the default model,
+   [`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct), which is not gated and is
+   licensed under Apache-2.0. For a gated model, copy
    `values-secret.yaml.template` to `~/.config/validated-patterns/values-secret-multicloud-gitops-vllm.yaml` and put
    your `hf_...` token in the `hftoken` field. Never commit a filled-in secrets file.
 4. Log in to the hub and install:
