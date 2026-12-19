@@ -19,6 +19,45 @@ with the vLLM engine. Each spoke builds the server image from this repository, u
 wheels on NVIDIA's CUDA UBI 9 image. No Eugo package, image or registry is used, and the pattern does not install or
 call the Eugo platform.
 
+## The problem it solves
+
+Teams that run OpenShift on more than one cloud often want the same GPU workload, such as an LLM server, on clusters
+in each cloud. Without automation, every cluster needs the same setup: install the GPU operators, add a GPU machine
+of a type that its cloud offers, build the server image, deploy the server, and deliver the model token. Each step
+differs a little from cloud to cloud. Done by hand, the clusters drift apart, and every new cluster or cloud repeats
+the work.
+
+This pattern turns that setup into one Git repository and one cluster label:
+
+- You install one hub. It holds the configuration and, in Vault, the optional Hugging Face token.
+- Importing a cluster into ACM with the label `clusterGroup=group-one` is the only step per cluster. ACM installs
+  OpenShift GitOps on it. That cluster's Argo CD then applies the GPU operators, the GPU machine for its cloud, and
+  the server, from this repository.
+- Every spoke builds its server image from the same hash-pinned Python packages on the same base image, pinned by
+  digest, whether it runs on Google Cloud, Azure or AWS.
+- A change to the settings or the charts is a commit, and every spoke syncs it from Git. A new server image needs
+  one rebuild command per spoke (see [Update](#update)).
+
+In the live runs, each new spoke went from joining the hub to a server that answered in 31 to 35 minutes, with no
+setup step by hand on the spoke (see [Where this has run](#where-this-has-run)).
+
+What each design decision buys:
+
+- **One hub for many clusters (Multicloud GitOps):** a new cluster needs a label, not its own install.
+- **A value file per cloud, chosen by the hub:** ACM reads each spoke's cloud from the spoke itself, so an
+  installer-provisioned spoke on Google Cloud, Azure or AWS gets a GPU machine that its cloud offers, with no setting
+  per cluster.
+- **An image build inside each spoke:** you run no external image registry; each spoke builds the image and pushes it
+  to its own internal registry, and you trust no prebuilt server image. The build starts from NVIDIA's base image,
+  pinned by digest, and installs hash-locked PyPI packages, so the Python packages change only with a commit. A
+  cluster that cannot build can run a prebuilt image instead (`image.override` in
+  `charts/all/ray-serve-llm/values.yaml`). This has not been run, and no offline check covers it.
+- **One server pod:** Ray Serve LLM and vLLM run in one standard pod, so the spoke needs nothing more installed to
+  serve.
+
+For how this compares with Red Hat's own AI products and with other patterns, see
+[Why this pattern, and where it fits](#why-this-pattern-and-where-it-fits).
+
 ## Read this first: each spoke costs money
 
 - By default **every spoke on Google Cloud, Azure or AWS gets one billable GPU machine**: a `g2-standard-8` with one
