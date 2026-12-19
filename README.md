@@ -476,6 +476,27 @@ oc delete application.argoproj.io multicloud-gitops-vllm-group-one -n <argo-name
 To pause the machine instead, scale the GPU MachineSet to 0. On Google Cloud and Azure the job sets the replica count
 only when it creates the MachineSet, so the 0 stays. On AWS the framework's job sets it back to 1 within 10 minutes.
 
+## Uninstall
+
+The Validated Patterns framework marks uninstalling as experimental (see the
+[uninstall announcement](https://validatedpatterns.io/blog/2026-02-16-pattern-uninstall/)). These steps have not
+been run for this pattern. The live runs deleted their clusters instead.
+
+Removing a spoke from the hub, or uninstalling the pattern, does not delete a spoke's GPU machine, and the cloud
+bills it while it runs. So stop the GPU machines first:
+
+1. In your fork, delete the file of each cloud that your spokes run on,
+   `variants/hub/values-<GCP, Azure or AWS>-group-one.yaml`. Commit, push, and wait for the spokes to sync.
+   Otherwise the job creates the GPU machine again within 10 minutes.
+2. On each spoke, delete the GPU MachineSet, as [Remove the GPU machine](#remove-the-gpu-machine) shows.
+3. Keep the spokes attached to the hub. Log in to the hub and run `./pattern.sh make uninstall`. The framework
+   removes the apps on the spokes first, then detaches the spokes, then removes the apps on the hub. The Validated
+   Patterns Operator and OpenShift GitOps stay installed on the hub.
+4. If a spoke is still listed by `oc get managedclusters` on the hub after that, detach it:
+   `oc delete managedcluster <name>`.
+5. On each spoke, look for the server's leftover model volume with `oc get pv`. The cloud bills its disk until it
+   is deleted. The framework also leaves the operators' custom resource definitions in place.
+
 ## When the GPU machine does not start
 
 The server pod stays Pending until the GPU node is ready, which took 6.5 to 10 minutes from the GPU MachineSet's
