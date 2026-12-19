@@ -70,6 +70,79 @@ For how this compares with Red Hat's own AI products and with other patterns, se
 - Removing a spoke from the hub, or uninstalling the pattern, does **not** delete that machine. See
   [Remove the GPU machine](#remove-the-gpu-machine).
 
+## Why this pattern, and where it fits
+
+This pattern shows how Multicloud GitOps puts one GPU workload on OpenShift clusters in several clouds from one hub.
+Its workload is Eugo's inference server: a stock vLLM and Ray Serve LLM server that runs as one pod. You can also
+use the pattern as a template for your own application (see
+[Put your own application on every spoke](#put-your-own-application-on-every-spoke); those steps have not been run).
+
+### Red Hat OpenShift AI and Red Hat AI Inference
+
+If you need a supported way to serve models on OpenShift, use
+[Red Hat OpenShift AI](https://www.redhat.com/en/products/ai/openshift-ai) or
+[Red Hat AI Inference](https://www.redhat.com/en/products/ai/inference). They remain the supported servers, and this
+pattern complements them.
+
+This pattern serves with open source vLLM and Ray Serve LLM, installed from PyPI, so it needs no OpenShift AI
+subscription. The server is one pod in a plain Deployment, with no KServe and no KubeRay. It does not serve one
+model across several machines.
+
+The pattern has not been tried on spokes that run OpenShift AI. If your spokes already run Node Feature Discovery
+and the NVIDIA GPU Operator, as OpenShift AI GPU clusters do, see
+[Reuse the spokes' GPU operators](#reuse-the-spokes-gpu-operators). That setting has been checked in the offline
+renders only.
+
+### Multicloud GitOps
+
+This repository is [Multicloud GitOps](https://validatedpatterns.io/patterns/multicloud-gitops/) with one
+application added. The hub, ACM, Vault, External Secrets and the `config-demo` and `hello-world` apps stay as they
+are. On each `group-one` spoke, the pattern adds Node Feature Discovery and the NVIDIA GPU Operator, one GPU worker
+for the spoke's cloud, and the inference server. It removes the single-cluster `standalone` variant, which would
+not run the server, and two workflows that run only in the validatedpatterns organization (see
+[What is in this repository](#what-is-in-this-repository)). Multicloud GitOps itself deploys no GPU and no GPU
+workload.
+
+### Intel's Multicloud GitOps variants
+
+Two Intel sandbox patterns also add AI to Multicloud GitOps:
+[Intel AMX accelerated Multicloud GitOps](https://validatedpatterns.io/patterns/multicloud-gitops-amx/) and
+[Intel AMX accelerated Multicloud GitOps with OpenShift AI](https://validatedpatterns.io/patterns/multicloud-gitops-amx-rhoai/).
+They run AI inference on Intel Xeon CPUs with Intel Advanced Matrix Extensions (AMX), and the second one adds
+OpenShift AI and the OpenVINO Toolkit Operator. This pattern serves an LLM on NVIDIA GPUs instead, adds the GPU
+machine on Google Cloud, Azure and AWS, and installs no OpenShift AI.
+
+### The RAG and model-as-a-service AI patterns
+
+The closest overlap is [AI Generation with LLM and RAG](https://validatedpatterns.io/patterns/rag-llm-gitops/) and
+[RAG-LLM pattern on Microsoft Azure](https://validatedpatterns.io/patterns/azure-rag-llm-gitops/): they serve an LLM
+on NVIDIA GPU nodes. Each deploys an LLM application with retrieval (RAG), with OpenShift AI, on one OpenShift
+cluster, the first documented on AWS and the second on Azure.
+
+The [RAG AI Quickstart](https://validatedpatterns.io/patterns/rag-quickstart/) and the
+[MaaS Code Assistant AI Quickstart](https://validatedpatterns.io/patterns/maas-quickstart/) are application
+patterns too: a chatbot that answers from your documents, and a multi-tenant code assistant with rate limits. Each
+deploys on a single OpenShift cluster with OpenShift AI.
+
+This pattern stays at the serving layer: an OpenAI-compatible API with no retrieval, no user interface, no user
+accounts and no rate limits, on every cluster that the hub manages.
+
+### Eugo's single-cluster pattern
+
+[vLLM Ray Inference Server](https://validatedpatterns.io/patterns/vllm-ray-inference-server/) runs the same server
+on one OpenShift cluster, with a notebook that times it and an optional comparison of two server images. This
+pattern copies its server and charts at commit `9807772`. It has no notebook and no rebuild-on-commit job, it does
+not include the image comparison, and it puts the server on every spoke that a hub manages. Use the single-cluster
+pattern to measure a server on one GPU. Use this one to run the same server on many clusters.
+
+### Eugo's role
+
+[Eugo](https://eugo.io/) maintains this pattern as community content. Eugo is a hosted platform, and this pattern
+does not install it or call it. What the pattern takes from Eugo is the inference server's code, which each spoke
+builds with stock packages only. Its two Eugo files,
+`inference-server/serve_app.py` and `inference-server/rhvp_status.py`, carry Eugo's BSD-3-Clause license header; the
+rest of the repository is Apache-2.0 (see [License](#license)).
+
 ## What runs where
 
 | | Hub | Each `group-one` spoke |
