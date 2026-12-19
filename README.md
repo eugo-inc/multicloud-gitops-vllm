@@ -202,6 +202,31 @@ workflows that run only in the validatedpatterns organization (`.github/workflow
 - `.ansible-lint` and `.github/linters/`: settings for the repository's lint workflows, and
   `.github/workflows/jsonschema.yaml`: a step that checks this pattern's values files under `variants/hub/`.
 
+## What the pattern installs, and which versions
+
+| Component | Version | Set in | How it is held |
+| --- | --- | --- | --- |
+| OpenShift (hub and spokes) | 4.18 or newer; the live runs used 4.22.18 and 4.22.25 | your clusters | not set by the pattern |
+| Validated Patterns clustergroup chart | `0.9.*` (0.9.62 in the offline renders) | `values-global.yaml` | version range |
+| Red Hat Advanced Cluster Management (hub) | channel `release-2.16` (2.16.7 in the live runs); `acm` chart `0.2.*` | `variants/hub/values-hub.yaml` | channel, chart range |
+| HashiCorp Vault (hub) | Validated Patterns `hashicorp-vault` chart `0.1.*` | `variants/hub/values-hub.yaml` | chart range |
+| External Secrets Operator for Red Hat OpenShift (hub and spokes) | channel `stable-v1` (1.3.0 on the spokes in the live runs); `openshift-external-secrets` chart `0.0.*` | `variants/hub/values-hub.yaml`, `variants/hub/values-group-one.yaml` | channel, chart range |
+| Red Hat OpenShift GitOps (spokes) | installed by ACM (1.22.7 in the live runs) | the framework's `acm` chart | set by the framework |
+| Node Feature Discovery (spokes) | channel `stable`, `redhat-operators` (4.22.0 in the live runs) | `variants/hub/values-group-one.yaml` | channel |
+| NVIDIA GPU Operator (spokes) | channel `stable`, `certified-operators` (26.7.3, driver 595.91.07, in the live runs) | `variants/hub/values-group-one.yaml` | channel |
+| Server base image | `nvcr.io/nvidia/cuda:13.0.3-devel-ubi9` | `inference-server/Containerfile` | digest |
+| Ray Serve LLM (`ray[llm]`) | 2.60.0 | `inference-server/requirements.in`, both locks | hashes |
+| vLLM | 0.29.0 | `inference-server/requirements-x86_64.lock`, `requirements-aarch64.lock` | hashes |
+| PyTorch | 2.13.0 | both locks | hashes |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct` at commit `7ae557604adf67be50417f59c2c2f167def9a775` | `values-global.yaml` | Hugging Face commit |
+
+The operator channels move with the operators, with automatic install plans (`installPlanApproval: Automatic` in
+`values-global.yaml`), as in Multicloud GitOps, and the clusters pull the newest chart in each range. The NVIDIA
+driver follows the GPU Operator, which upgrades it automatically (`autoUpgrade: true` in
+`charts/all/nvidia-gpu-config/templates/cluster-policy.yaml`). The server's Python packages change only with a
+commit. The system packages that the image build installs with `dnf` are the newest in the UBI 9 repositories at
+build time.
+
 ## Prerequisites
 
 - **A hub cluster:** OpenShift 4.18 or newer with cluster-admin access; Multicloud GitOps sizes it at 3 control-plane
