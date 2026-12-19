@@ -190,15 +190,18 @@ workflows that run only in the validatedpatterns organization (`.github/workflow
   `9807772`. The server reads its token from `secret/data/global/hfmodel` here; the rebuild-on-commit job of the
   single-cluster pattern and its RBAC are not included; the GPU Operator tolerates any `nvidia.com/gpu` taint; and
   comments that name files of that repository say so.
-- `ansible/create-gpu-machineset.yaml` and `ansible/tasks/`: the GPU machine job on Google Cloud and Azure spokes. AWS
-  spokes use the framework's `create_machineset` job, which writes AWS MachineSets only, so this playbook does the
-  same on the other two clouds: it copies one of the spoke's worker MachineSets (the first listed, or the first in the
-  zones you choose) and applies a GPU version of it, with the GPU taint and label. The machine type and the zones per
-  cloud are in `ansible/vars/gpu-machineset.yaml`.
+- `LICENSES/BSD-3-Clause.txt`: the license of the two server files ported from Eugo (see [License](#license)).
+- `ansible/create-gpu-machineset.yaml`, `ansible/tasks/` and `ansible/templates/` (the Google Cloud and Azure
+  MachineSet templates): the GPU machine job on Google Cloud and Azure spokes. AWS spokes use the framework's
+  `create_machineset` job, which writes AWS MachineSets only, so this playbook does the same on the other two clouds:
+  it copies one of the spoke's worker MachineSets (the first listed, or the first in the zones you choose) and applies
+  a GPU version of it, with the GPU taint and label. The machine type and the zones per cloud are in
+  `ansible/vars/gpu-machineset.yaml`.
 - `overrides/values-GCP.yaml`: on Google Cloud, the server's volumes use the StorageClass `ssd-csi` instead of the
   cluster's default (see [Prerequisites](#prerequisites)).
-- `scripts/render-charts.sh`, `tests/run-offline.sh`, `tests/lint.sh`, `tests/test_spoke.py` and `tests/ansible/`: the
-  offline checks ([Local checks](#local-checks)); `.gitignore` leaves out their output.
+- `scripts/render-charts.sh`, `scripts/argo_app_args.py`, `tests/run-offline.sh`, `tests/lint.sh`,
+  `tests/test_spoke.py` and `tests/ansible/`: the offline checks ([Local checks](#local-checks)); `.gitignore` leaves
+  out their output.
 - `.ansible-lint` and `.github/linters/`: settings for the repository's lint workflows, and
   `.github/workflows/jsonschema.yaml`: a step that checks this pattern's values files under `variants/hub/`.
 
