@@ -573,7 +573,9 @@ Discovery 4.22.0, the NVIDIA GPU Operator 26.7.3 (driver 595.91.07) and External
 
 On each spoke, all of the following was checked. No setup step was done by hand on the spoke:
 
-- The spoke joined the hub's ACM with the label `clusterGroup=group-one`, and ACM detected its cloud.
+- The spoke was imported with ACM's command-line import: on the hub, a `ManagedCluster` with the label
+  `clusterGroup=group-one`, a `KlusterletAddonConfig`, and an `auto-import-secret` holding the spoke's kubeconfig.
+  The spoke joined the hub's ACM, and ACM detected its cloud.
 - ACM installed OpenShift GitOps and the clustergroup app, with the value file for the spoke's cloud. All 7 spoke
   apps were Synced and Healthy. The 5 `group-one` policies were Compliant, and `private-group-one-policy` was
   NonCompliant, as expected with a private fork (see above).
@@ -611,6 +613,11 @@ Not checked yet:
   machine that follows it.
 - A hub on AWS or Azure, a GPU other than the L4 and the T4, and more than one GPU per spoke.
 - The install from a public repository (`make install` without a deploy key). Only the private-fork path ran.
+- The other ways to import a spoke that [Install](#install) lists: the ACM console, the `cm` or `clusteradm` tools,
+  and the auto-import of `overrides/values-imported-clusters.yaml`.
+- [Uninstall](#uninstall). The runs deleted their clusters instead.
+- [Put your own application on every spoke](#put-your-own-application-on-every-spoke), and a prebuilt server image
+  (`image.override` in `charts/all/ray-serve-llm/values.yaml`).
 - Speed, load, long runs, upgrades, and models other than `qwen2.5-0.5b-instruct`.
 - The GPU job's changes made after run 2, on a cluster: the `zones` setting, the shorter Google Cloud MachineSet name,
   keeping a replica count set by hand, and leaving a GPU MachineSet of another name alone. They ran only in the
