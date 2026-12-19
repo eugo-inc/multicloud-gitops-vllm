@@ -145,6 +145,45 @@ rest of the repository is Apache-2.0 (see [License](#license)).
 
 ## What runs where
 
+```mermaid
+%% Architecture of multicloud-gitops-vllm. Source for the README section "What runs where"
+%% and for static/images/multicloud-gitops-vllm/architecture.svg in the docs pull request.
+flowchart LR
+  fork["Your fork on GitHub"]
+
+  subgraph hub["Hub cluster (no GPU)"]
+    vpo["Validated Patterns Operator"]
+    hubargo["OpenShift GitOps (Argo CD)"]
+    acm["Red Hat Advanced Cluster Management"]
+    vault["HashiCorp Vault"]
+  end
+
+  subgraph spoke["Each group-one managed cluster: Google Cloud, Azure or AWS"]
+    spokeargo["OpenShift GitOps (Argo CD)"]
+    gpuops["Node Feature Discovery and NVIDIA GPU Operator"]
+    job["Imperative job: GPU machine set"]
+    gpunode["GPU node: one L4 or one T4"]
+    eso["External Secrets Operator"]
+    build["BuildConfig: server image"]
+    server["Inference server pod: Ray Serve LLM and vLLM"]
+  end
+
+  vpo --> hubargo
+  fork -->|"hub values"| hubargo
+  hubargo --> acm
+  hubargo --> vault
+  acm -->|"policies install GitOps and the clustergroup app"| spokeargo
+  fork -->|"group-one values and the cloud's value file"| spokeargo
+  spokeargo --> gpuops
+  spokeargo --> job
+  job --> gpunode
+  spokeargo --> build
+  build --> server
+  vault -->|"optional Hugging Face token"| eso
+  eso --> server
+  server -.->|"runs on"| gpunode
+```
+
 | | Hub | Each `group-one` spoke |
 | --- | --- | --- |
 | From Multicloud GitOps | OpenShift GitOps, ACM, Vault, External Secrets, `config-demo`, `hello-world` | OpenShift GitOps (pushed by ACM), External Secrets reading the hub's Vault, `config-demo`, `hello-world` |
