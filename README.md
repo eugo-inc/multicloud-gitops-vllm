@@ -287,7 +287,8 @@ The server runs on x86_64 GPU nodes by default (`arch: amd64` in `charts/all/ray
    [`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct), which is not gated and is
    licensed under Apache-2.0. For a gated model, copy
    `values-secret.yaml.template` to `~/.config/validated-patterns/values-secret-multicloud-gitops-vllm.yaml` and put
-   your `hf_...` token in the `hftoken` field. Never commit a filled-in secrets file.
+   your `hf_...` token in the `hftoken` field. Never commit a filled-in secrets file. The auto-import route in
+   step 5 needs this file too, for the spokes' kubeconfigs.
 4. Log in to the hub and install:
 
    ```sh
@@ -295,9 +296,17 @@ The server runs on x86_64 GPU nodes by default (`arch: amd64` in `charts/all/ray
    ./pattern.sh make install
    ```
 
-5. Import each spoke into ACM with the label `clusterGroup=group-one`, in one of the ways the
-   [Multicloud GitOps docs](https://validatedpatterns.io/patterns/multicloud-gitops/mcg-managed-cluster/) describe:
-   the ACM console, the `cm` or `clusteradm` tools, or the auto-import of `overrides/values-imported-clusters.yaml`.
+5. Import each spoke into ACM with the label `clusterGroup=group-one`. The live runs used ACM's command-line import
+   (see the [ACM documentation](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/2.16)
+   on importing a cluster): on the hub, a `ManagedCluster` with that label, a namespace of the same name holding a
+   `KlusterletAddonConfig`, and an `auto-import-secret` with the spoke's kubeconfig. Other ways, not run with this
+   pattern yet:
+   - the ACM console, or the `cm` or `clusteradm` tools, as the
+     [Multicloud GitOps docs](https://validatedpatterns.io/patterns/multicloud-gitops/mcg-managed-cluster/) describe;
+   - the auto-import of `overrides/values-imported-clusters.yaml`, as the comments in that file and in
+     `values-secret.yaml.template` describe. It needs a secrets file even for the default model: add each spoke's
+     kubeconfig to it, load it into the hub's Vault with `./pattern.sh make load-secrets`, then list the spoke in
+     `overrides/values-imported-clusters.yaml`, commit and push.
 
 On each spoke, the server is ready when the pod in `vllm-inference` is Ready:
 
@@ -640,8 +649,8 @@ Not checked yet:
   machine that follows it.
 - A hub on AWS or Azure, a GPU other than the L4 and the T4, and more than one GPU per spoke.
 - The install from a public repository (`make install` without a deploy key). Only the private-fork path ran.
-- The other ways to import a spoke that [Install](#install) lists: the ACM console, the `cm` or `clusteradm` tools,
-  and the auto-import of `overrides/values-imported-clusters.yaml`.
+- The ways to import a spoke that [Install](#install) step 5 lists other than the command-line import: the ACM
+  console, the `cm` or `clusteradm` tools, and the auto-import of `overrides/values-imported-clusters.yaml`.
 - [Uninstall](#uninstall). The runs deleted their clusters instead.
 - [Put your own application on every spoke](#put-your-own-application-on-every-spoke), and a prebuilt server image
   (`image.override` in `charts/all/ray-serve-llm/values.yaml`).
