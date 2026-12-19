@@ -209,7 +209,7 @@ workflows that run only in the validatedpatterns organization (`.github/workflow
 
 | Component | Version | Set in | How it is held |
 | --- | --- | --- | --- |
-| OpenShift (hub and spokes) | 4.18 or newer; only 4.22 has run (4.22.18 and 4.22.25), 4.18 to 4.21 have not | your clusters | not set by the pattern |
+| OpenShift (hub and spokes) | 4.22 or newer (4.22.18 and 4.22.25 in the live runs) | your clusters | not set by the pattern |
 | Validated Patterns clustergroup chart | `0.9.*` (0.9.62 in the offline renders) | `values-global.yaml` | version range |
 | Red Hat Advanced Cluster Management (hub) | channel `release-2.16` (2.16.7 in the live runs); `acm` chart `0.2.*` | `variants/hub/values-hub.yaml` | channel, chart range |
 | HashiCorp Vault (hub) | Validated Patterns `hashicorp-vault` chart `0.1.*` | `variants/hub/values-hub.yaml` | chart range |
@@ -232,10 +232,9 @@ build time.
 
 ## Prerequisites
 
-- **OpenShift versions:** tested on OpenShift 4.22 only (4.22.18 and 4.22.25); 4.18 to 4.21 have not been run.
-- **A hub cluster:** OpenShift 4.18 or newer with cluster-admin access; Multicloud GitOps sizes it at 3 control-plane
+- **A hub cluster:** OpenShift 4.22 or newer with cluster-admin access; Multicloud GitOps sizes it at 3 control-plane
   and 3 compute nodes (see `pattern-metadata.yaml`). It needs no GPU.
-- **One or more spoke clusters:** OpenShift 4.18 or newer that the hub can import, each with:
+- **One or more spoke clusters:** OpenShift 4.22 or newer that the hub can import, each with:
   - the internal image registry set to `Managed`, and the `Build` and `ImageRegistry` capabilities enabled, since each
     spoke builds the server image;
   - a StorageClass that provisions volumes dynamically, for the model cache. On Google Cloud the server uses
@@ -656,8 +655,6 @@ Not checked yet:
 - On Azure, the regular (not Spot) GPU machine, which is the default, and a Spot eviction with the replacement
   machine that follows it.
 - A hub on AWS or Azure, a GPU other than the L4 and the T4, and more than one GPU per spoke.
-- OpenShift 4.18 to 4.21. The runs used 4.22.18 and 4.22.25 only. Whether the pinned operator channels (ACM
-  `release-2.16`, External Secrets `stable-v1`) are in the 4.18 to 4.21 catalogs was not checked either.
 - The install from a public repository (`make install` without a deploy key). Only the private-fork path ran.
 - The ways to import a spoke that [Install](#install) step 5 lists other than the command-line import: the ACM
   console, the `cm` or `clusteradm` tools, and the auto-import of `overrides/values-imported-clusters.yaml`.
