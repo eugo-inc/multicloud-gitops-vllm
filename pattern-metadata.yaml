@@ -2,13 +2,17 @@
 # documentation and qe
 metadata_version: "1.0"
 name: multicloud-gitops-vllm
-description: Multicloud GitOps with Eugo's LLM inference server (Ray Serve LLM with vLLM) on every GPU spoke cluster, on Google Cloud, Azure and AWS
+description: >-
+  Community sandbox pattern by Eugo. It is not produced, supported or validated by Red Hat.
+  Multicloud GitOps with Eugo's LLM inference server (Ray Serve LLM with vLLM) on every
+  GPU spoke cluster, on Google Cloud, Azure and AWS.
 pattern_version: "1.0"
 display_name: Multicloud GitOps with vLLM inference
 repo_url: https://github.com/eugo-inc/multicloud-gitops-vllm
 docs_repo_url: https://github.com/validatedpatterns/docs
 issues_url: https://github.com/eugo-inc/multicloud-gitops-vllm/issues
 docs_url: https://github.com/eugo-inc/multicloud-gitops-vllm#readme
+ci_url: https://github.com/eugo-inc/multicloud-gitops-vllm/actions
 # can be sandbox, tested or maintained
 tier: sandbox
 owners: BwL1289
@@ -70,8 +74,16 @@ extra_features:
   hypershift_support: false
   spoke_support: true
 
-external_requirements:
 # external quay, s3 bucket, agof tokens to access paywalled material, manifests, rag-llm hw (only selected regions)
+external_requirements:
+  cluster_sizing_note: >-
+    The hub needs no GPU. Each group-one spoke on Google Cloud, Azure or AWS also gets one
+    GPU worker from the pattern's imperative job, which the cloud bills by the hour: Google
+    Cloud g2-standard-8 (one NVIDIA L4), Azure Standard_NC8as_T4_v3 (one NVIDIA T4) or AWS
+    g6.2xlarge (one NVIDIA L4). Delete that cloud's file
+    variants/hub/values-<cloud>-group-one.yaml in your fork, before you import a spoke, to
+    skip it. Each spoke builds the server image itself, so its internal image registry must
+    be Managed.
 variants:
   - name: hub
     default: true
