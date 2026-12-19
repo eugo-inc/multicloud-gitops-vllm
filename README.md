@@ -479,7 +479,11 @@ application, so run the offline checks ([Local checks](#local-checks)) after eac
 5. If your application needs no GPU and replaces the server, delete the three files
    `variants/hub/values-<GCP, Azure or AWS>-group-one.yaml` in your fork, before you import a spoke. No spoke then
    gets a GPU machine. To also stop installing Node Feature Discovery and the NVIDIA GPU Operator on every spoke,
-   delete the three blocks marked "GPU operators" in `variants/hub/values-group-one.yaml`.
+   delete the three blocks marked "GPU operators" in `variants/hub/values-group-one.yaml` and set
+   `global.gpuOperators: reuse` in `values-global.yaml`, as [Reuse the spokes' GPU operators](#reuse-the-spokes-gpu-operators)
+   does. The offline checks expect these files, these blocks and the value `install` (for example
+   `test_gpu_operators_switch_matches_the_group_file`), so change `tests/test_spoke.py` too, as for replacing the
+   server.
 6. If your application needs a different value on one cloud, put it in `overrides/values-<GCP, Azure or AWS>.yaml`,
    which every app on a spoke of that cloud reads (`overrides/values-GCP.yaml` sets the server's disk class this
    way). Create the file if your fork does not have it: `overrides/values-Azure.yaml` does not exist by default, and a
