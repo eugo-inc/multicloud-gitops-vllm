@@ -58,7 +58,7 @@ How a spoke gets the server, step by step:
 Everything from Multicloud GitOps is kept as it is, except the single-cluster `standalone` variant
 (`variants/standalone/`) and its test (`tests/ci/test_standalone.py`), which would not run the server, and two
 workflows that run only in the validatedpatterns organization (`.github/workflows/sync-rhdp-branch.yml` and
-`.github/workflows/update-metadata.yml`). Added or changed, besides this README, which is rewritten for this pattern:
+`.github/workflows/update-metadata.yml`). Added or changed, besides `README.md`, which is rewritten for this pattern:
 
 - `variants/hub/values-group-one.yaml`: the spoke group, now with the `vllm-inference` namespace and the
   `ray-serve-llm` app, and Node Feature Discovery and the NVIDIA GPU Operator (namespaces, subscriptions, and the
