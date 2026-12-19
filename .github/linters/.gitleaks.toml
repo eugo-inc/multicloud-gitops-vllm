@@ -1,3 +1,7 @@
+# Load gitleaks' default rules. Without this table gitleaks v8 runs with no rules and finds nothing.
+[extend]
+useDefault = true
+
 [whitelist]
 # As of v4, gitleaks only matches against filename, not path in the
 # files directive.  Leaving content for backwards compatibility.

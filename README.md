@@ -241,8 +241,10 @@ workflows that run only in the validatedpatterns organization (`.github/workflow
 - `scripts/render-charts.sh`, `scripts/argo_app_args.py`, `tests/run-offline.sh`, `tests/lint.sh`,
   `tests/test_spoke.py` and `tests/ansible/`: the offline checks ([Local checks](#local-checks)); `.gitignore` leaves
   out their output.
-- `.ansible-lint` and `.github/linters/`: settings for the repository's lint workflows, and
-  `.github/workflows/jsonschema.yaml`: a step that checks this pattern's values files under `variants/hub/`.
+- `.ansible-lint` and `.github/linters/`: settings for the repository's lint workflows. Among them,
+  `.github/linters/.gitleaks.toml` turns on gitleaks' default rules (`[extend] useDefault = true`): the copy from
+  Multicloud GitOps sets no rules, so its secret scan matched nothing.
+- `.github/workflows/jsonschema.yaml`: a step that checks this pattern's values files under `variants/hub/`.
 
 ## What the pattern installs, and which versions
 
