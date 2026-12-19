@@ -382,6 +382,75 @@ in your fork:
 The pattern then creates no ClusterPolicy and does not change the spokes' own. Set up time-slicing, if you want it, in
 that ClusterPolicy's `devicePlugin.config`.
 
+## Put your own application on every spoke
+
+Every `group-one` spoke runs the apps listed in `variants/hub/values-group-one.yaml`. To run your own application
+on every spoke, next to the inference server or instead of it, add it to that file in your fork. Argo CD on each
+spoke then deploys it from your fork, the same way it deploys the server.
+
+These steps use the same keys as the server's own entry. They have not been run on a cluster with a second
+application, so run the offline checks ([Local checks](#local-checks)) after each change.
+
+1. Add your Helm chart as `charts/all/<your-app>/`. By this repository's convention, the application key and the
+   chart folder have the same name.
+2. In `variants/hub/values-group-one.yaml`, add a namespace, an Argo CD project and the application:
+
+   ```yaml
+   clusterGroup:
+     namespaces:
+       # ...the existing entries...
+       my-app:
+     argoProjects:
+       # ...the existing entries...
+       - my-app
+     applications:
+       # ...the existing entries...
+       my-app:
+         name: my-app
+         namespace: my-app
+         argoProject: my-app
+         path: charts/all/my-app
+   ```
+
+   If your application needs an operator, add its Subscription under `clusterGroup.subscriptions`, as the `nfd` and
+   `nvidia` entries do. For chart values, `ignoreDifferences` and a sync policy, copy the keys of the `ray-serve-llm`
+   entry in the same file.
+3. If your application needs a secret, add its entry to `values-secret.yaml.template` under the `global` Vault
+   prefix, as the `hfmodel` entry is, with a placeholder value. Every spoke can read the `global` prefix. Put the
+   real value only in your copy,
+   `~/.config/validated-patterns/values-secret-multicloud-gitops-vllm.yaml`, and never commit a filled-in file. In
+   your chart, read the secret with an ExternalSecret that uses the ClusterSecretStore `vault-backend` and the key
+   `secret/data/global/<secret-name>`, as `charts/all/ray-serve-llm/templates/externalsecret.yaml` does. Then load it
+   into the hub's Vault with `./pattern.sh make load-secrets`. Anyone who can create an ExternalSecret against
+   `vault-backend`, on the hub or on any spoke, can read a secret under `global`.
+4. If your application needs a GPU, give its pods a toleration for the taint `nvidia.com/gpu` and a request for the
+   resource `nvidia.com/gpu`, as `charts/all/ray-serve-llm/templates/deployment.yaml` does. The GPU worker that the
+   pattern adds has one GPU, and the server takes it. So a second GPU application stays Pending until you do one of
+   the following in your fork:
+   - Replace the server: delete the `ray-serve-llm` application, the `vllm-inference` namespace and the
+     `vllm-inference` project from `variants/hub/values-group-one.yaml`. The offline checks expect the server, so
+     change `tests/test_spoke.py` too. What a removed application leaves behind on a running spoke has not been
+     checked.
+   - Add GPU machines: on AWS, raise `machineset_replicas` in `variants/hub/values-AWS-group-one.yaml`. On Google
+     Cloud and Azure, raise `gpu_replicas` in `ansible/vars/gpu-machineset.yaml`; the job applies it only when it
+     creates the GPU MachineSet, so on a spoke that already has one, scale that MachineSet instead
+     (`oc scale machineset <name> -n openshift-machine-api --replicas=2`), and the job keeps the count. The cloud
+     bills each machine, and each one needs its own GPU quota. This has not been run.
+   - Share the GPU: turn on `timeSlicing` in `charts/all/nvidia-gpu-config/values.yaml`. The pods then take turns on
+     the one GPU, and each still sees all of its memory, so lower the server's share as the comment in that file
+     says. This has not been run on a cluster.
+5. If your application needs no GPU and replaces the server, delete the three files
+   `variants/hub/values-<GCP, Azure or AWS>-group-one.yaml` in your fork, before you import a spoke. No spoke then
+   gets a GPU machine. To also stop installing Node Feature Discovery and the NVIDIA GPU Operator on every spoke,
+   delete the three blocks marked "GPU operators" in `variants/hub/values-group-one.yaml`.
+6. If your application needs a different value on one cloud, put it in `overrides/values-<GCP, Azure or AWS>.yaml`,
+   which every app on a spoke of that cloud reads (`overrides/values-GCP.yaml` sets the server's disk class this
+   way). Create the file if your fork does not have it: `overrides/values-Azure.yaml` does not exist by default, and a
+   missing file is skipped. Keys under `clusterGroup`, such as namespaces, subscriptions, apps and jobs, do nothing in
+   that file on a spoke. Put those in `variants/hub/values-<GCP, Azure or AWS>-group-one.yaml` instead.
+7. Commit and push. Argo CD on every spoke syncs the change. On a spoke, check it with
+   `oc get applications.argoproj.io -A` and `oc get pods -n my-app`.
+
 ## Remove the GPU machine
 
 In your fork, delete the file for that cloud, `variants/hub/values-<GCP, Azure or AWS>-group-one.yaml`, push, and
