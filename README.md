@@ -13,10 +13,11 @@ each cluster needs).
 
 To work with Eugo, visit [eugo.io](https://eugo.io/) or write to [info@eugo.io](mailto:info@eugo.io).
 
-The server is the one from Eugo's single-cluster pattern,
+The server is Eugo's inference server, from Eugo's single-cluster pattern
 [vllm-ray-inference-server](https://github.com/eugo-inc/vllm-ray-inference-server): one pod that runs Ray Serve LLM
 with the vLLM engine. Each spoke builds the server image from this repository, using stock packages only: PyPI
-wheels on NVIDIA's CUDA UBI 9 image. No Eugo package, image or registry is used.
+wheels on NVIDIA's CUDA UBI 9 image. No Eugo package, image or registry is used, and the pattern does not install or
+call the Eugo platform.
 
 ## Read this first: each spoke costs money
 
