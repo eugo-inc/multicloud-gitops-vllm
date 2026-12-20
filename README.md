@@ -38,8 +38,9 @@ This pattern turns that setup into one Git repository and one cluster label:
 - A change to the settings or the charts is a commit, and every spoke syncs it from Git. A new server image needs
   one rebuild command per spoke (see [Update](#update)).
 
-In the live runs, each new spoke went from joining the hub to a server that answered in 31 to 35 minutes, with no
-setup step by hand on the spoke (see [Where this has run](#where-this-has-run)).
+In the live runs, each new spoke went from joining the hub to a server that answered in 23 to 27 minutes when the
+hub installed this public repository, and in 31 to 35 minutes from a private fork, with no setup step by hand on the
+spoke (see [Where this has run](#where-this-has-run)).
 
 What each design decision buys:
 
@@ -201,9 +202,9 @@ How a spoke gets the server, step by step:
 3. On the spoke, Argo CD installs Node Feature Discovery and the NVIDIA GPU Operator (from
    `variants/hub/values-group-one.yaml`), and an imperative job adds the GPU worker for that cloud (from the cloud's
    file).
-4. The spoke builds the server image from `inference-server/` (19.5 to 25 minutes on the
-   [live runs](#where-this-has-run), including the wait for its key), and the server pod starts on the GPU node,
-   downloads the model and turns Ready.
+4. The spoke builds the server image from `inference-server/` (12 to 17 minutes on the
+   [live runs](#where-this-has-run) from this public repository; 19.5 to 25 minutes from a private fork, including
+   the wait for its key), and the server pod starts on the GPU node, downloads the model and turns Ready.
 
 ## What is in this repository
 
@@ -252,7 +253,7 @@ workflows that run only in the validatedpatterns organization (`.github/workflow
 | --- | --- | --- | --- |
 | OpenShift (hub and spokes) | 4.22 or newer (4.22.18 and 4.22.25 in the live runs) | your clusters | not set by the pattern |
 | Validated Patterns clustergroup chart | `0.9.*` (0.9.62 in the offline renders) | `values-global.yaml` | version range |
-| Red Hat Advanced Cluster Management (hub) | channel `release-2.16` (2.16.7 in the live runs); `acm` chart `0.2.*` | `variants/hub/values-hub.yaml` | channel, chart range |
+| Red Hat Advanced Cluster Management (hub) | channel `release-2.16` (2.16.7 and 2.16.8 in the live runs); `acm` chart `0.2.*` | `variants/hub/values-hub.yaml` | channel, chart range |
 | HashiCorp Vault (hub) | Validated Patterns `hashicorp-vault` chart `0.1.*` | `variants/hub/values-hub.yaml` | chart range |
 | External Secrets Operator for Red Hat OpenShift (hub and spokes) | channel `stable-v1` (1.3.0 on the spokes in the live runs); `openshift-external-secrets` chart `0.0.*` | `variants/hub/values-hub.yaml`, `variants/hub/values-group-one.yaml` | channel, chart range |
 | Red Hat OpenShift GitOps (spokes) | installed by ACM (1.22.7 in the live runs) | the framework's `acm` chart | set by the framework |
@@ -340,17 +341,21 @@ The server runs on x86_64 GPU nodes by default (`arch: amd64` in `charts/all/ray
    ./pattern.sh make install
    ```
 
-5. Import each spoke into ACM with the label `clusterGroup=group-one`. The live runs used ACM's command-line import
-   (see the [ACM documentation](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/2.16)
-   on importing a cluster): on the hub, a `ManagedCluster` with that label, a namespace of the same name holding a
-   `KlusterletAddonConfig`, and an `auto-import-secret` with the spoke's kubeconfig. Other ways, not run with this
-   pattern yet:
+5. Import each spoke into ACM with the label `clusterGroup=group-one`. The live runs used two ways:
+   - the auto-import of `overrides/values-imported-clusters.yaml` (run 3, three spokes at once), as the comments in
+     that file and in `values-secret.yaml.template` describe. It needs a secrets file even for the default model:
+     add each spoke's kubeconfig to it, load it into the hub's Vault with `./pattern.sh make load-secrets`, then list
+     the spoke in `overrides/values-imported-clusters.yaml`, commit and push;
+   - ACM's command-line import (runs 1 and 2; see the
+     [ACM documentation](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/2.16)
+     on importing a cluster): on the hub, a `ManagedCluster` with that label, a namespace of the same name holding a
+     `KlusterletAddonConfig`, and an `auto-import-secret` with the spoke's kubeconfig.
+
+   Other ways, not run with this pattern yet:
    - the ACM console, or the `cm` or `clusteradm` tools, as the
      [Multicloud GitOps docs](https://validatedpatterns.io/patterns/multicloud-gitops/mcg-managed-cluster/) describe;
-   - the auto-import of `overrides/values-imported-clusters.yaml`, as the comments in that file and in
-     `values-secret.yaml.template` describe. It needs a secrets file even for the default model: add each spoke's
-     kubeconfig to it, load it into the hub's Vault with `./pattern.sh make load-secrets`, then list the spoke in
-     `overrides/values-imported-clusters.yaml`, commit and push.
+   - the framework's `./pattern.sh make import-default-spoke`, with `VP_HUBCONFIG` and `VP_SPOKECONFIG` set to the
+     hub's and the spoke's kubeconfig files under your home folder. It applies the `clusterGroup=group-one` label.
 
 On each spoke, the server is ready when the pod in `vllm-inference` is Ready:
 
@@ -419,7 +424,7 @@ If the first build failed because the key had not arrived yet, start another:
 What to expect, and what to know, with a private fork:
 
 - After you import a spoke, the hub's ACM policy `private-group-one-policy` shows **NonCompliant**, and on the hub
-  the `acm` app, and with it the pattern's root app, show **Degraded**. This is expected. The framework's policy
+  the `acm` app shows **Degraded**. This is expected. The framework's policy
   copies the Secret into Argo CD's namespace on the spoke, which works, and also into namespace
   `multicloud-gitops-vllm-group-one`, which this pattern does not create (`global.singleArgoCD: true`). The first
   check above (`vp-private-repo-credentials` on the spoke) tells you the copy that matters arrived.
@@ -633,9 +638,14 @@ ghcr.io and raw.githubusercontent.com):
 
 ## Where this has run
 
-Two live runs, both on December 18, 2026, each installed as a private fork with one read-only deploy key (see
-[Installing from a private fork](#installing-from-a-private-fork)). They were works checks: does the hub put a working
-server on each GPU spoke with no hand steps? They were not speed tests.
+Four live runs, on December 18 and December 20, 2026. They were works checks: does the hub put a working server on
+each GPU spoke with no hand steps? They were not speed tests. Runs 1 and 2 installed the pattern from a private fork,
+and runs 3 and 4 from this public repository.
+
+### Runs 1 and 2: from a private fork, December 18, 2026
+
+Both runs installed the pattern as a private fork with one read-only deploy key (see
+[Installing from a private fork](#installing-from-a-private-fork)).
 
 - Run 1, from commit `e26053f`: one hub on Google Cloud managed two GPU spokes, one on Google Cloud and one on AWS,
   one after the other.
@@ -690,22 +700,120 @@ hub's Vault until the hub's Vault job, which runs every 5 minutes, registers it,
 with a growing delay. So the server build waits for its key and starts late. It recovered on its own on all three
 spokes; no restart was needed.
 
-Not checked yet:
+### Runs 3 and 4: from the public repository, December 20, 2026
 
-- More than one spoke attached to a hub at the same time. Each hub had one spoke at a time.
+Both runs installed the pattern from this repository over HTTPS, with no deploy key and no secrets file for the
+model. Each hub installed a temporary branch of this repository that started at `main` commit `11b2c6b` and set one
+documented option, `spot: true` under `Azure` in `ansible/vars/gpu-machineset.yaml`, because the Azure subscription
+has no T4 family quota. Later commits on the branch made the import (run 3) and step 1 of [Uninstall](#uninstall).
+
+- Run 3: a new hub on AWS, of the size in `pattern-metadata.yaml`, managed three new GPU spokes at the same time,
+  one on AWS, one on Google Cloud and one on Azure. All three were imported with the auto-import of
+  `overrides/values-imported-clusters.yaml` ([Install](#install) step 5): `./pattern.sh make load-secrets` put
+  their kubeconfigs in the hub's Vault, and one commit listed the three in that file. The server on every spoke
+  answered. The run then followed [Uninstall](#uninstall) with the three spokes attached (see below).
+- Run 4: a new hub on Azure installed the pattern, and every hub check that needs no spoke passed. No spoke joined
+  it, so its ACM policies were not evaluated. The maintainers' test scripts could not create the cloud account for
+  the spoke cluster's installer, so the spoke cluster was never created. This had nothing to do with the pattern,
+  but a spoke managed by a hub on Azure is not checked yet. The run then followed [Uninstall](#uninstall) on the hub.
+
+| | Run 3 hub | Run 4 hub | AWS spoke | Google Cloud spoke | Azure spoke |
+| --- | --- | --- | --- | --- | --- |
+| Region | AWS `us-east-1` | Azure `eastus` | AWS `us-east-1` | Google Cloud `us-central1` | Azure `eastus` |
+| OpenShift | 4.22.18 | 4.22.25 | 4.22.18 | 4.22.25 | 4.22.25 |
+| Nodes | 3 x `m5.xlarge` control plane, 3 x `m5.2xlarge` compute | 3 x `Standard_D16ds_v4` (compact) | 3 x `m5.2xlarge` (compact) | 3 x `n2-standard-8` (compact) | 3 x `Standard_D8s_v4` (compact) |
+| GPU worker (added by the pattern) | none | none | 1 x `g6.2xlarge`, NVIDIA L4, `us-east-1a` | 1 x `g2-standard-8`, NVIDIA L4, `us-central1-a` | 1 x `Standard_NC8as_T4_v3`, NVIDIA T4, Spot VM, `eastus` zone 1 |
+| Model volume | none | none | 50 GiB on `gp3-csi` | 50 GiB on `ssd-csi` | 50 GiB on `managed-csi` |
+
+Versions the clusters installed: ACM 2.16.8 and the Validated Patterns Operator 0.0.86 on both hubs; on each spoke
+the same versions as in runs 1 and 2.
+
+On each spoke of run 3, all of the following was checked. No setup step was done by hand on the spoke:
+
+- On the hub, the `acm` app synced the import commit about 4.5 minutes after the push and created a
+  `ManagedCluster` with the label `clusterGroup=group-one` for each spoke. Each spoke's `auto-import-secret` came
+  from Vault through an ExternalSecret. The three spokes joined within 11 seconds of each other.
+- All 7 spoke apps were Synced and Healthy, and all 20 ACM policies (the 5 `group-one` policies and their copies
+  for each spoke) were Compliant. With no deploy key, there is no `private-group-one-policy`.
+- No key was handed out: no spoke had `vp-private-repo-credentials` or a `private-repo-ssh` ExternalSecret, and
+  each server build cloned this repository over HTTPS with no source secret.
+- Node Feature Discovery and the NVIDIA GPU Operator installed. On its first run, 10 minutes after the joins, the
+  imperative job added the cloud's GPU MachineSet in the first zone; no cloud was out of GPU capacity. The node came
+  up with `nvidia.com/gpu: 1`. On Azure, the GPU MachineSet asked for a Spot VM, and Azure did not evict it during
+  the checks.
+- The spoke built the server image from this repository, the model volume was Bound, and the server pod turned
+  Ready on the GPU node.
+- `GET /v1/models` listed `qwen2.5-0.5b-instruct`, and one chat completion returned HTTP 200 with an answer.
+
+Timings (minutes, from the clusters' own timestamps):
+
+| Step | AWS spoke | Google Cloud spoke | Azure spoke |
+| --- | --- | --- | --- |
+| Create the spoke cluster (`openshift-install`) | 40 | 39.5 | 37.5 |
+| Import commit pushed to the hub's `acm` app synced (all three at once) | 4.5 | 4.5 | 4.5 |
+| Join the hub | 0.4 | 0.2 | 0.2 |
+| Join to the GPU Operator's install starting (its CSV created) | 2 | 3.5 | 4.5 |
+| Join to the GPU MachineSet created (the imperative job runs every 10 minutes) | 10 | 10.5 | 10.5 |
+| GPU MachineSet created to GPU usable | 7 | 8.5 | 8 |
+| Join to the spoke reading the hub's Vault | about 12 | about 10 | about 8 |
+| Server image build, with no key to wait for | 17 | 12 | 14 |
+| Server pod created to Ready (image pull, model download, vLLM start) | 6 | 7 | 4.5 |
+| Join to the server answering | about 27 | about 27 | about 23 |
+
+Both hubs took 39 minutes to create and 15.5 minutes for `make install`. With no deploy key, the server build did
+not wait for one: it started about 4 minutes after the join and took 12 to 17 minutes, against 19.5 to 25 minutes
+in runs 1 and 2.
+
+How runs 3 and 4 differ from the steps in this README:
+
+- The hubs installed a temporary branch of this repository, not a fork (see above).
+- `./pattern.sh make` ran its targets inside the framework's utility container, started with Docker, because the
+  test machine has no Podman. So the Podman launcher in `./pattern.sh` did not run.
+- The hub login was the installer's admin kubeconfig, not `oc login --token`.
+- In run 3, the spokes' kubeconfigs in Vault were the installers' admin kubeconfigs, which do not expire.
+- The clusters came from the maintainers' own install scripts, with the sizes in the table.
+- Run 4's hub was a compact 3-node hub, not the 3 control-plane and 3 compute nodes in `pattern-metadata.yaml`.
+- In [Uninstall](#uninstall), step 1 waited at most 10 minutes for the spokes to sync, and `make uninstall` had a
+  time limit of 1800 seconds (`uninstall_wait_timeout`), not the framework's default of 3600 seconds.
+
+[Uninstall](#uninstall) in run 3, with the three spokes attached, step by step as the section read then:
+
+1. The commit that deletes the three cloud files synced to the spokes in 2 to 5 minutes. The imperative job's list
+   then had no GPU machine step.
+2. The three GPU MachineSets were deleted. The GPU machines were gone within 3 minutes on Google Cloud and Azure and
+   within 15 minutes on AWS, and the job did not create them again.
+3. `./pattern.sh make uninstall`, with the spokes attached, did not finish. It stopped at its 1800-second limit with
+   `Timed out waiting on resource` for the Pattern. The Validated Patterns Operator (0.0.86) logged that the apps on
+   the spokes were gone and moved on, but it had not deleted them. It then waited for them, and logged
+   `spoke cluster apps still exist` for the 21 apps (7 on each spoke) every minute until the limit.
+4. `oc delete managedcluster` for the three spokes detached them within about a minute, and the operator went on to
+   remove the apps on the hub. A second `./pattern.sh make uninstall` then finished in 6 minutes.
+5. At the end, the hub matched the section: no Argo CD app of the pattern, ACM removed, and the Validated Patterns
+   Operator and OpenShift GitOps still installed. Each spoke still had all 7 of the pattern's apps, still syncing
+   from the branch (three of them Degraded), the `vllm-inference` namespace, and its 50 GiB model volume. The GPU
+   machines were gone.
+
+In run 4, with no spoke attached, `./pattern.sh make uninstall` finished on its first try in 8 minutes, with the same
+end state on the hub.
+
+### Not checked yet
+
+- A spoke managed by a hub on Azure. The run 4 hub had no spoke.
 - On Azure, the regular (not Spot) GPU machine, which is the default, and a Spot eviction with the replacement
   machine that follows it.
-- A hub on AWS or Azure, a GPU other than the L4 and the T4, and more than one GPU per spoke.
-- The install from a public repository (`make install` without a deploy key). Only the private-fork path ran.
-- The ways to import a spoke that [Install](#install) step 5 lists other than the command-line import: the ACM
-  console, the `cm` or `clusteradm` tools, and the auto-import of `overrides/values-imported-clusters.yaml`.
-- [Uninstall](#uninstall). The runs deleted their clusters instead.
+- A GPU other than the L4 and the T4, and more than one GPU per spoke.
+- The ways to import a spoke that [Install](#install) step 5 lists as not run yet: the ACM console, the `cm` or
+  `clusteradm` tools, and `./pattern.sh make import-default-spoke`.
+- With the auto-import file, a spoke kubeconfig that expires, such as one from `oc login`. Run 3 loaded the
+  installers' kubeconfigs, which do not expire.
+- [Uninstall](#uninstall) with spokes attached, as the section is written: in run 3 it did not finish until the
+  spokes were detached by hand, and the spokes kept the pattern's apps (see above).
 - [Put your own application on every spoke](#put-your-own-application-on-every-spoke), and a prebuilt server image
   (`image.override` in `charts/all/ray-serve-llm/values.yaml`).
 - Speed, load, long runs, upgrades, and models other than `qwen2.5-0.5b-instruct`.
-- The GPU job's changes made after run 2, on a cluster: the `zones` setting, the shorter Google Cloud MachineSet name,
-  keeping a replica count set by hand, and leaving a GPU MachineSet of another name alone. They ran only in the
-  offline tests ([Local checks](#local-checks)).
+- On a cluster, three behaviors of the GPU job that a default install does not use: the `zones` setting, keeping a
+  replica count set by hand, and leaving a GPU MachineSet of another name alone. They ran only in the offline tests
+  ([Local checks](#local-checks)).
 
 ## Support
 
