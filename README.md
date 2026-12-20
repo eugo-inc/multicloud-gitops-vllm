@@ -568,8 +568,11 @@ only when it creates the MachineSet, so the 0 stays. On AWS the framework's job 
 ## Uninstall
 
 The Validated Patterns framework marks uninstalling as experimental (see the
-[uninstall announcement](https://validatedpatterns.io/blog/2026-02-16-pattern-uninstall/)). These steps have not
-been run for this pattern. The live runs deleted their clusters instead.
+[uninstall announcement](https://validatedpatterns.io/blog/2026-02-16-pattern-uninstall/)). These steps ran once with
+three spokes attached (run 3 in [Where this has run](#where-this-has-run)). On a hub with no spoke (run 4), only
+`make uninstall` had anything to do, and it finished in 8 minutes. With spokes attached, `make uninstall` timed out;
+after the spokes were detached by hand (step 4), a second `make uninstall` finished, and the pattern's apps stayed
+on the spokes (step 5).
 
 Removing a spoke from the hub, or uninstalling the pattern, does not delete a spoke's GPU machine, and the cloud
 bills it while it runs. So stop the GPU machines first:
@@ -578,13 +581,20 @@ bills it while it runs. So stop the GPU machines first:
    `variants/hub/values-<GCP, Azure or AWS>-group-one.yaml`. Commit, push, and wait for the spokes to sync.
    Otherwise the job creates the GPU machine again within 10 minutes.
 2. On each spoke, delete the GPU MachineSet, as [Remove the GPU machine](#remove-the-gpu-machine) shows.
-3. Keep the spokes attached to the hub. Log in to the hub and run `./pattern.sh make uninstall`. The framework
-   removes the apps on the spokes first, then detaches the spokes, then removes the apps on the hub. The Validated
-   Patterns Operator and OpenShift GitOps stay installed on the hub.
-4. If a spoke is still listed by `oc get managedclusters` on the hub after that, detach it:
-   `oc delete managedcluster <name>`.
-5. On each spoke, look for the server's leftover model volume with `oc get pv`. The cloud bills its disk until it
-   is deleted. The framework also leaves the operators' custom resource definitions in place.
+3. Keep the spokes attached to the hub. Log in to the hub and run `./pattern.sh make uninstall`. The framework is
+   meant to remove the apps on the spokes first, then detach the spokes, then remove the apps on the hub. In run 3
+   it did not: the Validated Patterns Operator (0.0.86) did not remove the apps on the spokes, waited for them, and
+   `make uninstall` stopped at its time limit with `Timed out waiting on resource` (run 3 set 1800 seconds; the
+   framework's default is 3600). Meanwhile the operator's log, which `make uninstall` tells you how to follow,
+   repeated `spoke cluster apps still exist`. With no spoke attached (run 4), `make uninstall` finished in 8 minutes.
+4. If `make uninstall` timed out, detach each spoke: on the hub, run `oc delete managedcluster <name>` for each name
+   that `oc get managedclusters` lists other than `local-cluster`. The operator then removes the apps on the hub.
+   Run `./pattern.sh make uninstall` again; in run 3 it then finished in 6 minutes. The Validated Patterns Operator
+   and OpenShift GitOps stay installed on the hub.
+5. On each spoke, the pattern's apps are still there, and they keep syncing from your fork: in run 3, all 7 apps
+   and the `vllm-inference` namespace stayed on every spoke. Removing them from a spoke that keeps running has not
+   been run. Look also for the server's leftover model volume with `oc get pv`. The cloud bills its disk until it is
+   deleted. The framework also leaves the operators' custom resource definitions in place.
 
 ## When the GPU machine does not start
 
@@ -806,8 +816,8 @@ end state on the hub.
   `clusteradm` tools, and `./pattern.sh make import-default-spoke`.
 - With the auto-import file, a spoke kubeconfig that expires, such as one from `oc login`. Run 3 loaded the
   installers' kubeconfigs, which do not expire.
-- [Uninstall](#uninstall) with spokes attached, as the section is written: in run 3 it did not finish until the
-  spokes were detached by hand, and the spokes kept the pattern's apps (see above).
+- Removing the pattern's apps from a spoke that keeps running after [Uninstall](#uninstall). In run 3 they stayed on
+  every spoke.
 - [Put your own application on every spoke](#put-your-own-application-on-every-spoke), and a prebuilt server image
   (`image.override` in `charts/all/ray-serve-llm/values.yaml`).
 - Speed, load, long runs, upgrades, and models other than `qwen2.5-0.5b-instruct`.
