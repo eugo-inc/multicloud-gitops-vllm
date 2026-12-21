@@ -17,7 +17,7 @@ The server is Eugo's inference server, from Eugo's single-cluster pattern
 [vllm-ray-inference-server](https://github.com/eugo-inc/vllm-ray-inference-server): one pod that runs Ray Serve LLM
 with the vLLM engine. Each spoke builds the server image from this repository, using stock packages only: PyPI
 wheels on NVIDIA's CUDA UBI 9 image. No Eugo package, image or registry is used, and the pattern does not install or
-call the Eugo platform.
+call the Performance Cloud.
 
 ## The problem it solves
 
