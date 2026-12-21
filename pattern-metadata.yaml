@@ -3,7 +3,6 @@
 metadata_version: "1.0"
 name: multicloud-gitops-vllm
 description: >-
-  Community sandbox pattern by Eugo. It is not produced, supported or validated by Red Hat.
   Multicloud GitOps with Eugo's LLM inference server (Ray Serve LLM with vLLM) on every
   GPU spoke cluster, on Google Cloud, Azure and AWS.
 pattern_version: "1.0"

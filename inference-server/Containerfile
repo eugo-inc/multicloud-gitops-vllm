@@ -22,7 +22,7 @@ FROM nvcr.io/nvidia/cuda:13.0.3-devel-ubi9@sha256:c99ab53f9d1e0ba4b5817014ac398a
 # since its layers keep their terms.
 LABEL name="vllm-ray-inference-server" \
       summary="OpenAI-compatible LLM server: Ray Serve LLM with the vLLM engine" \
-      description="Ray 2.60.0, vLLM 0.29.0 and PyTorch 2.13.0 from PyPI on NVIDIA's CUDA 13.0.3 UBI 9 image. Community sandbox pattern by Eugo; not produced or validated by Red Hat." \
+      description="Ray 2.60.0, vLLM 0.29.0 and PyTorch 2.13.0 from PyPI on NVIDIA's CUDA 13.0.3 UBI 9 image. Community sandbox pattern by Eugo." \
       io.k8s.display-name="Ray Serve LLM inference server" \
       io.k8s.description="Ray 2.60.0, vLLM 0.29.0 and PyTorch 2.13.0 from PyPI on NVIDIA's CUDA 13.0.3 UBI 9 image." \
       io.openshift.expose-services="8000:http" \

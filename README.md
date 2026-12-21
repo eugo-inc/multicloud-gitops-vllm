@@ -9,7 +9,7 @@ AWS that you then import into Red Hat Advanced Cluster Management (ACM) with the
 NVIDIA GPU stack, one GPU worker, and the server, with no further steps (see [Prerequisites](#prerequisites) for what
 each cluster needs).
 
-**Community sandbox pattern by Eugo. It is not produced, supported or validated by Red Hat.**
+**Community sandbox pattern by Eugo.**
 
 To work with Eugo, visit [eugo.io](https://eugo.io/) or write to [info@eugo.io](mailto:info@eugo.io).
 
@@ -138,9 +138,10 @@ pattern to measure a server on one GPU. Use this one to run the same server on m
 
 ### Eugo's role
 
-[Eugo](https://eugo.io/) maintains this pattern as community content. Eugo is a hosted platform, and this pattern
-does not install it or call it. What the pattern takes from Eugo is the inference server's code, which each spoke
-builds with stock packages only. Its two Eugo files,
+[Eugo](https://eugo.io/) maintains this pattern as community content. Eugo is building the Performance Cloud, making
+high-performance computing the default for AI, agents, scientific discovery, and enterprise data. This pattern does
+not install or call the Performance Cloud. What the pattern takes from Eugo is the inference server's code, which each
+spoke builds with stock packages only. Its two Eugo files,
 `inference-server/serve_app.py` and `inference-server/rhvp_status.py`, carry Eugo's BSD-3-Clause license header; the
 rest of the repository is Apache-2.0 (see [License](#license)).
 
@@ -885,8 +886,7 @@ Like run 4's, its hub was a compact 3-node hub.
 ## Support
 
 Support is community best effort, through
-[GitHub issues](https://github.com/eugo-inc/multicloud-gitops-vllm/issues). No response time is promised. Red Hat
-does not support this pattern.
+[GitHub issues](https://github.com/eugo-inc/multicloud-gitops-vllm/issues). No response time is promised.
 
 ## License
 
