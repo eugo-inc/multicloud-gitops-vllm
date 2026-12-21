@@ -38,7 +38,7 @@ This pattern turns that setup into one Git repository and one cluster label:
 - A change to the settings or the charts is a commit, and every spoke syncs it from Git. A new server image needs
   one rebuild command per spoke (see [Update](#update)).
 
-In the live runs, each new spoke went from joining the hub to a server that answered in 23 to 27 minutes when the
+In the live runs, each new spoke went from joining the hub to a server that answered in 22 to 27 minutes when the
 hub installed this public repository, and in 31 to 35 minutes from a private fork, with no setup step by hand on the
 spoke (see [Where this has run](#where-this-has-run)).
 
@@ -342,10 +342,11 @@ The server runs on x86_64 GPU nodes by default (`arch: amd64` in `charts/all/ray
    ```
 
 5. Import each spoke into ACM with the label `clusterGroup=group-one`. The live runs used two ways:
-   - the auto-import of `overrides/values-imported-clusters.yaml` (run 3, three spokes at once), as the comments in
-     that file and in `values-secret.yaml.template` describe. It needs a secrets file even for the default model:
-     add each spoke's kubeconfig to it, load it into the hub's Vault with `./pattern.sh make load-secrets`, then list
-     the spoke in `overrides/values-imported-clusters.yaml`, commit and push;
+   - the auto-import of `overrides/values-imported-clusters.yaml` (runs 3 and 5; run 3 imported three spokes at
+     once), as the comments in that file and in `values-secret.yaml.template` describe. It needs a secrets file
+     even for the default model: add each spoke's kubeconfig to it, load it into the hub's Vault with
+     `./pattern.sh make load-secrets`, then list the spoke in `overrides/values-imported-clusters.yaml`, commit and
+     push;
    - ACM's command-line import (runs 1 and 2; see the
      [ACM documentation](https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_management_for_kubernetes/2.16)
      on importing a cluster): on the hub, a `ManagedCluster` with that label, a namespace of the same name holding a
@@ -568,11 +569,11 @@ only when it creates the MachineSet, so the 0 stays. On AWS the framework's job 
 ## Uninstall
 
 The Validated Patterns framework marks uninstalling as experimental (see the
-[uninstall announcement](https://validatedpatterns.io/blog/2026-02-16-pattern-uninstall/)). These steps ran once with
-three spokes attached (run 3 in [Where this has run](#where-this-has-run)). On a hub with no spoke (run 4), only
-`make uninstall` had anything to do, and it finished in 8 minutes. With spokes attached, `make uninstall` timed out;
-after the spokes were detached by hand (step 4), a second `make uninstall` finished, and the pattern's apps stayed
-on the spokes (step 5).
+[uninstall announcement](https://validatedpatterns.io/blog/2026-02-16-pattern-uninstall/)). These steps ran twice
+with spokes attached: with three spokes in run 3 and with one in run 5 (see [Where this has run](#where-this-has-run)).
+On a hub with no spoke (run 4), only `make uninstall` had anything to do, and it finished in 8 minutes. With spokes
+attached, `make uninstall` timed out both times; after the spokes were detached by hand (step 4), the uninstall
+finished, and the pattern's apps stayed on the spokes (step 5).
 
 Removing a spoke from the hub, or uninstalling the pattern, does not delete a spoke's GPU machine, and the cloud
 bills it while it runs. So stop the GPU machines first:
@@ -582,23 +583,26 @@ bills it while it runs. So stop the GPU machines first:
    Otherwise the job creates the GPU machine again within 10 minutes.
 2. On each spoke, delete the GPU MachineSet, as [Remove the GPU machine](#remove-the-gpu-machine) shows.
 3. Keep the spokes attached to the hub. Log in to the hub and run `./pattern.sh make uninstall`. The framework is
-   meant to remove the apps on the spokes first, then detach the spokes, then remove the apps on the hub. In run 3
-   it did not: the Validated Patterns Operator (0.0.86) did not remove the apps on the spokes, waited for them, and
-   `make uninstall` stopped at its time limit with `Timed out waiting on resource` (run 3 set 1800 seconds; the
+   meant to remove the apps on the spokes first, then detach the spokes, then remove the apps on the hub. In runs 3
+   and 5 it did not: the Validated Patterns Operator (0.0.86) did not remove the apps on the spokes, waited for them,
+   and `make uninstall` stopped at its time limit with `Timed out waiting on resource` (both runs set 1800 seconds; the
    framework's default is 3600). Meanwhile the operator's log, which `make uninstall` tells you how to follow,
    repeated `spoke cluster apps still exist`. With no spoke attached (run 4), `make uninstall` finished in 8 minutes.
 4. If `make uninstall` timed out, detach each spoke: on the hub, run `oc delete managedcluster <name>` for each name
-   that `oc get managedclusters` lists other than `local-cluster`. The operator then removes the apps on the hub.
-   Run `./pattern.sh make uninstall` again; in run 3 it then finished in 6 minutes. The Validated Patterns Operator
-   and OpenShift GitOps stay installed on the hub.
-5. On each spoke, the pattern's apps are still there, and they keep syncing from your fork: in run 3, all 7 apps
-   and the `vllm-inference` namespace stayed on every spoke. Removing them from a spoke that keeps running has not
+   that `oc get managedclusters` lists other than `local-cluster`. The operator then removes the apps on the hub and
+   finishes the uninstall by itself (in run 5, 9.5 minutes after the `oc delete managedcluster` command). Run
+   `./pattern.sh make uninstall` again to wait for it; in run 3, that second `make uninstall` finished in 6 minutes.
+   If it stops with an error that says the pattern is not present on the cluster you are logged into, and you are
+   logged in to the hub, the uninstall has already finished. The Validated Patterns Operator and OpenShift GitOps
+   stay installed on the hub.
+5. On each spoke, the pattern's apps are still there, and they keep syncing from your fork: in runs 3 and 5, all 7
+   apps and the `vllm-inference` namespace stayed on every spoke. Removing them from a spoke that keeps running has not
    been run. Look also for the server's leftover model volume with `oc get pv`. The cloud bills its disk until it is
    deleted. The framework also leaves the operators' custom resource definitions in place.
 
 ## When the GPU machine does not start
 
-The server pod stays Pending until the GPU node is ready, which took 6.5 to 10 minutes from the GPU MachineSet's
+The server pod stays Pending until the GPU node is ready, which took 6.5 to 11 minutes from the GPU MachineSet's
 creation on the [live runs](#where-this-has-run). If no GPU node comes up, look at the GPU Machine on the spoke:
 
 ```sh
@@ -648,9 +652,9 @@ ghcr.io and raw.githubusercontent.com):
 
 ## Where this has run
 
-Four live runs, on December 18 and December 20, 2026. They were works checks: does the hub put a working server on
-each GPU spoke with no hand steps? They were not speed tests. Runs 1 and 2 installed the pattern from a private fork,
-and runs 3 and 4 from this public repository.
+Five live runs, on December 18, 20 and 21, 2026. They were works checks: does the hub put a working server on each
+GPU spoke with no hand steps? They were not speed tests. Runs 1 and 2 installed the pattern from a private fork, and
+runs 3 to 5 from this public repository.
 
 ### Runs 1 and 2: from a private fork, December 18, 2026
 
@@ -724,8 +728,8 @@ has no T4 family quota. Later commits on the branch made the import (run 3) and 
   answered. The run then followed [Uninstall](#uninstall) with the three spokes attached (see below).
 - Run 4: a new hub on Azure installed the pattern, and every hub check that needs no spoke passed. No spoke joined
   it, so its ACM policies were not evaluated. The maintainers' test scripts could not create the cloud account for
-  the spoke cluster's installer, so the spoke cluster was never created. This had nothing to do with the pattern,
-  but a spoke managed by a hub on Azure is not checked yet. The run then followed [Uninstall](#uninstall) on the hub.
+  the spoke cluster's installer, so the spoke cluster was never created. This had nothing to do with the pattern.
+  The run then followed [Uninstall](#uninstall) on the hub. Run 5 (below) checked a spoke managed by a hub on Azure.
 
 | | Run 3 hub | Run 4 hub | AWS spoke | Google Cloud spoke | Azure spoke |
 | --- | --- | --- | --- | --- | --- |
@@ -806,18 +810,71 @@ How runs 3 and 4 differ from the steps in this README:
 In run 4, with no spoke attached, `./pattern.sh make uninstall` finished on its first try in 8 minutes, with the same
 end state on the hub.
 
+### Run 5: a hub on Azure with an Azure spoke, December 21, 2026
+
+Run 5 checked what run 4 could not: a spoke managed by a hub on Azure. A new hub on Azure installed the pattern from
+this repository over HTTPS, as in runs 3 and 4, from a temporary branch that started at `main` commit `ac8d1a2` and
+set the same `spot: true` option. A new GPU spoke on Azure was imported with the auto-import file, as in run 3. Its
+server answered, and the run then followed [Uninstall](#uninstall) with the spoke attached.
+
+| | Run 5 hub | Azure spoke |
+| --- | --- | --- |
+| Region | Azure `eastus` | Azure `eastus` |
+| OpenShift | 4.22.25 | 4.22.25 |
+| Nodes | 3 x `Standard_D16ds_v4` (compact) | 3 x `Standard_D8s_v4` (compact) |
+| GPU worker (added by the pattern) | none | 1 x `Standard_NC8as_T4_v3`, NVIDIA T4, Spot VM, `eastus` zone 1 |
+| Model volume | none | 50 GiB on `managed-csi` |
+
+The versions were the same as in runs 3 and 4. On the spoke, every check listed for run 3 passed, with no setup step
+by hand: the import through Vault, all 7 spoke apps Synced and Healthy, all 10 ACM policies Compliant, no key handed
+out, the GPU node with `nvidia.com/gpu: 1`, the server image built from this repository, and a chat completion that
+returned HTTP 200. Azure's own record of the GPU VM showed priority Spot, eviction policy Delete and the regular price
+as its price limit, and Azure did not evict it during the checks.
+
+Timings (minutes, from the clusters' own timestamps):
+
+| Step | Azure spoke |
+| --- | --- |
+| Create the spoke cluster (`openshift-install`) | 42 |
+| Import commit pushed to the hub's `acm` app synced | 3.5 |
+| Join the hub | 0.2 |
+| Join to the GPU MachineSet created (the imperative job runs every 10 minutes) | 7 |
+| GPU MachineSet created to GPU usable | 11 |
+| Server image build, with no key to wait for | 13.5 |
+| Server pod created to Ready (image pull, model download, vLLM start) | 4.5 |
+| Join to the server answering | about 22.5 |
+
+The hub took 40 minutes to create and 19.5 minutes for `make install`. Run 5 differed from the steps in this README
+in the same ways as runs 3 and 4 (see above), and also in the late start of the second `make uninstall` (see below).
+Like run 4's, its hub was a compact 3-node hub.
+
+[Uninstall](#uninstall) in run 5, with the spoke attached, step by step as the section reads now:
+
+1. The commit that deletes the Azure file synced to the spoke in 3 minutes.
+2. The GPU MachineSet was deleted. The GPU machine was gone within 2 minutes, and the job did not create it again.
+3. `./pattern.sh make uninstall`, with the spoke attached, stopped at its 1800-second limit with `Timed out waiting
+   on resource`, as in run 3. The operator logged `spoke cluster apps still exist` for the spoke's 7 apps every
+   minute.
+4. `oc delete managedcluster` detached the spoke in about a minute. The operator then removed the apps on the hub
+   and ACM, and finished the uninstall by itself 9.5 minutes after the `oc delete managedcluster` command. The
+   maintainers' test script started the second `./pattern.sh make uninstall` late, by mistake, 10 minutes after that
+   command and after the operator had finished, so it reported that the pattern was not present on the cluster.
+   Run 5 therefore did not check that the second command waits for the operator; run 3 did (see above).
+5. The hub and the spoke ended as in run 3. On the spoke, `config-demo`, `openshift-external-secrets` and
+   `ray-serve-llm` turned Degraded within about 3 minutes after the hub's Vault was removed. Before that, from step 2
+   on, `ray-serve-llm` was Progressing, with its server pod waiting for a GPU node.
+
 ### Not checked yet
 
-- A spoke managed by a hub on Azure. The run 4 hub had no spoke.
 - On Azure, the regular (not Spot) GPU machine, which is the default, and a Spot eviction with the replacement
   machine that follows it.
 - A GPU other than the L4 and the T4, and more than one GPU per spoke.
 - The ways to import a spoke that [Install](#install) step 5 lists as not run yet: the ACM console, the `cm` or
   `clusteradm` tools, and `./pattern.sh make import-default-spoke`.
-- With the auto-import file, a spoke kubeconfig that expires, such as one from `oc login`. Run 3 loaded the
-  installers' kubeconfigs, which do not expire.
-- Removing the pattern's apps from a spoke that keeps running after [Uninstall](#uninstall). In run 3 they stayed on
-  every spoke.
+- With the auto-import file, a spoke kubeconfig that expires, such as one from `oc login`. Runs 3 and 5 loaded
+  the installers' kubeconfigs, which do not expire.
+- Removing the pattern's apps from a spoke that keeps running after [Uninstall](#uninstall). In runs 3 and 5 they
+  stayed on every spoke.
 - [Put your own application on every spoke](#put-your-own-application-on-every-spoke), and a prebuilt server image
   (`image.override` in `charts/all/ray-serve-llm/values.yaml`).
 - Speed, load, long runs, upgrades, and models other than `qwen2.5-0.5b-instruct`.
