@@ -779,7 +779,7 @@ Both hubs took 39 minutes to create and 15.5 minutes for `make install`. With no
 not wait for one: it started about 4 minutes after the join and took 12 to 17 minutes, against 19.5 to 25 minutes
 in runs 1 and 2.
 
-How runs 3 and 4 differ from the steps in this README:
+How runs 3 and 4 differ from the steps on this page:
 
 - The hubs installed a temporary branch of this repository, not a fork (see above).
 - `./pattern.sh make` ran its targets inside the framework's utility container, started with Docker, because the
@@ -845,7 +845,7 @@ Timings (minutes, from the clusters' own timestamps):
 | Server pod created to Ready (image pull, model download, vLLM start) | 4.5 |
 | Join to the server answering | about 22.5 |
 
-The hub took 40 minutes to create and 19.5 minutes for `make install`. Run 5 differed from the steps in this README
+The hub took 40 minutes to create and 19.5 minutes for `make install`. Run 5 differed from the steps on this page
 in the same ways as runs 3 and 4 (see above), and also in the late start of the second `make uninstall` (see below).
 Like run 4's, its hub was a compact 3-node hub.
 
