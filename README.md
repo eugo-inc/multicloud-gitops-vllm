@@ -151,7 +151,7 @@ flowchart TB
     vault["HashiCorp Vault"]
   end
 
-  subgraph spoke["Each managed cluster on Google Cloud, Azure or AWS"]
+  subgraph spoke["Each managed cluster"]
     spokeargo["OpenShift GitOps (Argo CD)"]
     gpuops["Node Feature Discovery and NVIDIA GPU Operator"]
     job["Imperative job that adds the GPU machine set"]
@@ -165,12 +165,12 @@ flowchart TB
   fork -->|"hub values"| hubargo
   hubargo --> acm
   hubargo --> vault
-  acm -->|"policies install GitOps and the clustergroup app"| spokeargo
+  acm -->|"policies install GitOps"| spokeargo
   fork -->|"group-one values and the cloud's value file"| spokeargo
-  spokeargo --> eso
-  spokeargo --> build
   spokeargo --> gpuops
   spokeargo --> job
+  spokeargo --> build
+  spokeargo --> eso
   vault -->|"optional Hugging Face token"| eso
   eso --> server
   build -->|"image"| server
